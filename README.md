@@ -77,6 +77,12 @@ Requirements per server: the Mac servers need key-based `ssh <host>`, and the ho
 existing HX510 client script, which is not included. `budget` wraps a separate budget-tracker CLI. Each server
 starts without its dependencies and reports exactly which config key is missing.
 
+## Glama listing
+
+[![homelab-mcp MCP server](https://glama.ai/mcp/servers/williamblakedev/homelab-mcp/badges/score.svg)](https://glama.ai/mcp/servers/williamblakedev/homelab-mcp)
+
+You can browse the tools and see the quality score on [Glama](https://glama.ai/mcp/servers/williamblakedev/homelab-mcp).
+
 ## Develop
 
 ```bash
