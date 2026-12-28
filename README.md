@@ -93,3 +93,7 @@ uv run python tests/smoke.py    # live: starts each server over stdio and calls 
 ## License
 
 MIT
+
+## Author
+
+Made by [William Blake](https://williamblake.dev) ([@williamblakedev](https://github.com/williamblakedev)), a software engineer in Auckland, New Zealand. How I built it: [Letting an AI agent restart things without giving it a shell](https://williamblake.dev/writing/homelab-mcp-allowlists).
