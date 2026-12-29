@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import os
 import socket
 import struct
 import subprocess
@@ -337,3 +338,71 @@ def test_remote_config_tolerates_toml_dates(monkeypatch):
                         subprocess.CompletedProcess(cmd, 0, '{"ok": 1}\n', ""))
     common.run_remote("mac_ops", "backup_status", config={"backup": {"schedule": datetime.time(3, 30)}})
     assert "03:30:00" in captured["src"].splitlines()[0]
+
+
+# ---- common secret formats (values are made up, and joined here so secret scanners do not flag the file) ----
+@pytest.mark.parametrize("line,secret", [
+    ("connect postgres://bob:s3cretpw@db/app", "s3cretpw"),
+    ("redis://:s3cretpw@cache:6379/0", "s3cretpw"),
+    ("postgres://bob:pa/s3@cretpw@db/app", "cretpw"),  # unescaped / and @ in the password
+    ("cloned with " + "gh" + "p_" + "a1B2" * 9, "a1B2"),
+    ("cloned with " + "github" + "_pat_" + "a1B2_" * 9, "a1B2"),
+    ("using " + "AK" + "IA" + "ABCD1234EFGH5678", "EFGH5678"),
+    ("PRIVATE_KEY=s3cretvalue", "s3cretvalue"),
+    ("AWS_SECRET_ACCESS_KEY=s3cretvalue", "s3cretvalue"),
+    ("PRIVATE_KEY=-----BEGIN RSA " + "PRIVATE KEY-----\\nMIIs3cret\\n-----END RSA " + "PRIVATE KEY-----", "MIIs3cret"),
+    ("Set-Cookie: session=s3cretvalue; Path=/", "s3cretvalue"),
+    ("< cookie: theme=dark; sid=s3cretvalue", "s3cretvalue"),
+    ('{"cookie": "a=\\"x\\"; sid=s3cretvalue", "status": 200}', "s3cretvalue"),
+    ('{"set-cookie":["a=b","sid=s3cretvalue"]}', "s3cretvalue"),
+    # found in review
+    ("access_key: Bearer s3cretvalue", "s3cretvalue"),
+    ("private_key: password: s3cretvalue", "s3cretvalue"),
+    ("smtp://me@example.com:s3cretpw@smtp.example.com:587", "s3cretpw"),
+    ("postgres://bob:it's3cretpw@db/app", "s3cretpw"),
+    ("postgres://bob:12345/s3cretpw@db/app", "s3cretpw"),
+    ("redis://:8080#s3cretpw@cache", "s3cretpw"),
+    ("response cookies={'sid': 's3cretvalue'}", "s3cretvalue"),
+    ("[('cookie', 'sid=s3cretvalue')]", "s3cretvalue"),
+    ('{"headers":"{\\"cookie\\":\\"sid=s3cretvalue\\"}"}', "s3cretvalue"),
+    ('{"env":"{\\"private_key\\":\\"s3cretvalue\\"}"}', "s3cretvalue"),
+])
+def test_redaction_common_formats(line, secret):
+    out = load_remote("mac_ops").redact(line)
+    assert secret not in out and "[REDACTED" in out
+
+
+@pytest.mark.parametrize("line", [
+    "GET http://localhost:8080/users/bob@example.com 200",
+    "GET http://[::1]:8080/users/bob@example.com 200",
+    "cloned https://github.com/williamblakedev/homelab-mcp.git",
+    "cookies enabled, cache_key=home, primary_key=42",
+    "ssh bob@example.com: connection refused",
+])
+def test_redaction_leaves_ordinary_lines_alone(line):
+    assert load_remote("mac_ops").redact(line) == line
+
+
+def test_redaction_keeps_the_rest_of_the_line():
+    m = load_remote("mac_ops")
+    assert m.redact("connect postgres://bob:s3cretpw@db/app failed") == "connect postgres://bob:[REDACTED]@db/app failed"
+    assert m.redact('{"cookie": "sid=s3cret", "status": 200}') == '{"cookie": "[REDACTED]", "status": 200}'
+
+
+# ---- empty allowlists: no choices means no tool, never an open text field ----
+@pytest.mark.parametrize("toml,present,absent", [
+    ('[mac.services."com.example.a"]\nlogs = { log = "a.log" }\n', {"tail_log"}, {"restart_service"}),
+    ('[mac.services."com.example.a"]\nrestartable = false\n', set(), {"tail_log", "restart_service"}),
+    ("[mac]\n", set(), {"tail_log", "restart_service"}),
+])
+def test_empty_allowlist_removes_the_tool(tmp_path, toml, present, absent):
+    cfg = tmp_path / "homelab.toml"
+    cfg.write_text(toml)
+    src = ("import asyncio, json\nfrom homelab_mcp import macserver_ops as m\n"
+           "print(json.dumps([[t.name for t in asyncio.run(m.mcp.list_tools())], m.mcp.instructions]))")
+    out = subprocess.run([sys.executable, "-c", src], capture_output=True, text=True, check=True,
+                         env={**os.environ, "HOMELAB_MCP_CONFIG": str(cfg)})  # the config is read at import time
+    names, notes = json.loads(out.stdout)
+    assert present | {"list_services"} <= set(names)
+    assert not absent & set(names)
+    assert "restart_service" not in notes

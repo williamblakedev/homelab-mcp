@@ -27,10 +27,10 @@ The model is treated as an untrusted caller. Every rule below is enforced in cod
   `'; rm -rf ~` is just a string. A unit test feeds hostile input through the real code path to prove it.
 - **Allowlists, checked twice.** Services, log files and restartable jobs come from config. They become `Literal`
   types in the tool schema (so the model sees the valid choices) *and* are checked again on the remote host.
-  A job disabled in launchd can't be restarted at all.
-- **Redact before filter.** Logs are scrubbed of tokens, passwords, `Bearer`/`Bot` credentials, Discord tokens
-  and `sk-` keys *before* the `contains` filter runs, so the filter can't be used to guess a secret one
-  character at a time (regression-tested).
+  With no jobs to choose from, the tool isn't offered. A job disabled in launchd can't be restarted at all.
+- **Redact before filter.** Logs are scrubbed of tokens, passwords, `Bearer`/`Bot` credentials, Discord tokens,
+  `sk-` keys, GitHub tokens, AWS access key IDs, cookies and passwords in URLs *before* the `contains` filter
+  runs, so the filter can't be used to guess a secret one character at a time (regression-tested).
 - **Disruptive actions refuse by default.** `restart_server` refuses while anyone is online unless explicitly
   overridden, then warns in chat and waits. `backup_world` always turns saving back on in a `finally`, and
   partial archives are deleted.
@@ -86,7 +86,7 @@ You can browse the tools and see the quality score on [Glama](https://glama.ai/m
 ## Develop
 
 ```bash
-uv run pytest -q      # 38 unit tests, offline, run against tests/fixture.toml
+uv run pytest -q      # 70 unit tests, offline, run against tests/fixture.toml
 uv run python tests/smoke.py    # live: starts each server over stdio and calls its read-only tools
 ```
 
