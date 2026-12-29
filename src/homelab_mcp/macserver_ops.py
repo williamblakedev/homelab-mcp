@@ -18,14 +18,14 @@ _labels = tuple(_services)
 _restartable = tuple(label for label, spec in _services.items() if spec.get("restartable"))
 
 # Literal types put the allowlists into the tool schema, so the model sees the valid choices up front.
-Service = Literal[_labels] if _labels else str  # type: ignore[valid-type]
-Restartable = Literal[_restartable] if _restartable else str  # type: ignore[valid-type]
+# Literal can't be empty, so a tool with nothing to choose from is left out below.
 
 mcp = MCPServer(
     "macserver-ops",
     instructions=instructions("mac", (
         "Operate an always-on Mac server over SSH: launchd jobs, host health, logs and the nightly backup. "
-        "Reads are safe. restart_service only accepts the jobs the config marks restartable."
+        "Reads are safe. " + ("restart_service only accepts the jobs the config marks restartable." if _restartable
+                              else "No job is marked restartable, so there is no restart tool.")
     )),
 )
 
@@ -47,20 +47,27 @@ def host_health() -> dict:
     return _remote("health")
 
 
-@mcp.tool(annotations=READ)
-def tail_log(service: Service, log: str | None = None, lines: int = 100, contains: str | None = None) -> dict:
-    """Last `lines` (max 500) of a service's log, secrets redacted.
+if any(spec.get("logs") for spec in _services.values()):
+    Service = Literal[_labels]  # type: ignore[valid-type]
 
-    `log` picks one of the names list_services shows (default: the first). `contains` filters those lines
-    case-insensitively (it does not search further back).
-    """
-    return _remote("tail_log", {"service": service, "log": log, "lines": lines, "contains": contains})
+    @mcp.tool(annotations=READ)
+    def tail_log(service: Service, log: str | None = None, lines: int = 100,
+                 contains: str | None = None) -> dict:
+        """Last `lines` (max 500) of a service's log, secrets redacted.
+
+        `log` picks one of the names list_services shows (default: the first). `contains` filters those lines
+        case-insensitively (it does not search further back).
+        """
+        return _remote("tail_log", {"service": service, "log": log, "lines": lines, "contains": contains})
 
 
-@mcp.tool(annotations=DISRUPTIVE)
-def restart_service(service: Restartable) -> dict:
-    """Restart a launchd job with `launchctl kickstart -k`. Whatever the job was doing is interrupted."""
-    return _remote("restart", {"service": service}, timeout=90)
+if _restartable:
+    Restartable = Literal[_restartable]  # type: ignore[valid-type]
+
+    @mcp.tool(annotations=DISRUPTIVE)
+    def restart_service(service: Restartable) -> dict:
+        """Restart a launchd job with `launchctl kickstart -k`. Whatever the job was doing is interrupted."""
+        return _remote("restart", {"service": service}, timeout=90)
 
 
 @mcp.tool(annotations=READ)
