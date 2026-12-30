@@ -33,7 +33,7 @@ SECRET = [
     # --password hunter2 on a logged command line
     (re.compile(r"(?i)(\s--?(?:[a-z]+-)?(?:password|passwd|token|secret|api-?key)\s+)(?!-)[^\s\"']+"), r"\1[REDACTED]"),
     # JSON web tokens and Slack tokens
-    (re.compile(r"\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*"), "[REDACTED-JWT]"),
+    (re.compile(r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*"), "[REDACTED-JWT]"),
     (re.compile(r"\bxox[a-z]-[A-Za-z0-9-]{10,}"), "[REDACTED-SLACK-TOKEN]"),
     # GitHub tokens and AWS access key IDs
     (re.compile(r"(?:gh[pousr]_|github_pat_)[A-Za-z0-9_.-]{20,}"), "[REDACTED-GITHUB-TOKEN]"),

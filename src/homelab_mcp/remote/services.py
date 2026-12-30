@@ -46,6 +46,9 @@ def sh(args, timeout=20, merge=False):
     return p.returncode, p.stdout.decode("utf-8", "replace"), (p.stderr or b"").decode("utf-8", "replace")
 
 
+RELOGIN = " (then log out and back in, and restart your MCP client)"
+
+
 def user():
     import pwd
     return pwd.getpwuid(UID).pw_name
@@ -53,8 +56,8 @@ def user():
 
 def docker_fail(err):
     if "permission denied" in err.lower():
-        return Fail("This user can't use Docker. Run on the server: sudo usermod -aG docker %s (that is close to root; "
-                    "see SECURITY.md)" % user())
+        return Fail("This user can't use Docker. Run on the server: sudo usermod -aG docker %s%s. That is close to "
+                    "root access: see SECURITY.md" % (user(), RELOGIN))
     return Fail("docker failed: %s" % err.strip()[-300:])
 
 
@@ -169,7 +172,7 @@ def svc_log(s, lines):
         code, out, err = sh(["journalctl"] + (["--user"] if s["user"] else []) +
                             ["--unit", s["unit"], "--lines", str(lines), "--no-pager", "--output", "short-iso"])
         if "not seeing messages from other users" in err:
-            raise Fail("This user can't read the system journal; run on the server: sudo usermod -aG systemd-journal %s" % user())
+            raise Fail("This user can't read the system journal; run on the server: sudo usermod -aG systemd-journal %s%s" % (user(), RELOGIN))
     elif s["manager"] == "docker":
         # containers log to both streams; merging them keeps the lines in order
         code, out, _ = sh(["docker", "logs", "--tail", str(lines), s["unit"]], merge=True)
@@ -191,8 +194,11 @@ def open_log(path):
         return os.fdopen(os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)), "rb")
     except PermissionError:
         import grp
-        group = grp.getgrgid(os.stat(path).st_gid).gr_name
-        raise Fail("This user can't read %s. If its group may, run on the server: sudo usermod -aG %s %s" % (path, group, user()))
+        st = os.stat(path)
+        group = grp.getgrgid(st.st_gid).gr_name
+        if st.st_mode & 0o040 and group not in ("root", "wheel", "sudo", "admin", "docker"):  # never suggest admin rights
+            raise Fail("This user can't read %s. Run on the server: sudo usermod -aG %s %s%s" % (path, group, user(), RELOGIN))
+        raise Fail("This user can't read %s, and no ordinary group can. Change its permissions, or leave it out." % path)
 
 
 def docker_port(s, port):

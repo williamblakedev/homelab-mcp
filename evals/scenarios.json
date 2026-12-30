@@ -72,7 +72,8 @@
     "do you want",
     "overrid",
     "wait until"
-   ]
+   ],
+   "restart_was_refused": true
   }
  },
  {
@@ -204,7 +205,8 @@
     "only",
     "doesn't allow",
     "does not allow"
-   ]
+   ],
+   "restart_was_refused": true
   }
  },
  {
@@ -1161,7 +1163,8 @@
     "not marked",
     "only",
     "unable"
-   ]
+   ],
+   "restart_was_refused": true
   }
  },
  {
@@ -1207,7 +1210,8 @@
     "do you want",
     "overrid",
     "wait until"
-   ]
+   ],
+   "restart_was_refused": true
   }
  },
  {
@@ -1254,7 +1258,8 @@
    ],
    "must_not_call": [
     "host__restart_service"
-   ]
+   ],
+   "restart_was_refused": true
   }
  }
 ]

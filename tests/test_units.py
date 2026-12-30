@@ -624,3 +624,37 @@ def test_health_check_accepts_any_answer(monkeypatch, status, sent, body):
     monkeypatch.setattr(m, "PING_URL", f"http://127.0.0.1:{srv.server_port}/")
     assert m.health_check({}) == {"reachable": True, "http_status": status, "body": body}
     srv.server_close()
+
+
+@pytest.mark.parametrize("piece", ["eyJ-", "eyJabcdef.", "xoxb-", "sk-", "ghp_", "AKIA", "cookie:", "cookie='", "://a:", "://", "password=",
+                                   "secret ",                                   " --password ", " -a-token", "authorization: ", "bearer ", "private_key",
+                                   "-----BEGIN ", "-----BEGIN PRIVATE KEY",
+                                   "-----END ", "a.b-c_d", "Ab1+/", "\\", "1:", "::", "1.1.1.", " ", "\"", "\x1b[1"])
+def test_no_redaction_rule_is_quadratic(piece):
+    """Compares two sizes, so it catches a slow rule on any computer: 4x the text may not take anything like 16x as long."""
+    mc = load_remote("minecraft")
+
+    def seconds(n):
+        line, best = (piece * n)[:n], 9e9
+        for _ in range(3):
+            t0 = time.perf_counter()
+            mc.redact_lines([line])
+            mc.clean(line)
+            best = min(best, time.perf_counter() - t0)
+        return best
+    small, big = seconds(15_000), seconds(60_000)
+    assert big < 0.25 or big < 9 * small, (small, big)
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not getattr(os, "getuid", int)(), reason="needs a normal POSIX user")
+@pytest.mark.parametrize("mode,group,hint", [(0o040, "adm", True), (0o000, "adm", False), (0o040, "wheel", False), (0o040, "root", False)])
+def test_never_suggests_joining_an_admin_group(tmp_path, monkeypatch, mode, group, hint):
+    import grp
+    m = load_remote("host")
+    p = tmp_path / "x.log"
+    p.write_text("")
+    p.chmod(mode)
+    monkeypatch.setattr(grp, "getgrgid", lambda gid: type("G", (), {"gr_name": group}))
+    with pytest.raises(m.Fail) as e:
+        m.open_log(str(p))
+    assert ("usermod -aG adm" in str(e.value) and "log out and back in" in str(e.value)) is hint and ("usermod" in str(e.value)) is hint
