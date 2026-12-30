@@ -1,6 +1,6 @@
 # homelab-mcp
 
-Five [Model Context Protocol](https://modelcontextprotocol.io) servers that let an AI assistant (Claude Code,
+Two [Model Context Protocol](https://modelcontextprotocol.io) servers that let an AI assistant (Claude Code,
 Claude Desktop, any MCP client) run a real homelab: an always-on Mac, a modded Minecraft server, a home router,
 a Windows PC's hardware health and a personal budget tracker. It comes with an eval that checks whether a model
 uses the tools *safely*.
@@ -12,11 +12,8 @@ They run my own setup. The interesting part is not the plumbing. It's what an ag
 
 | Server | Tools | What it can change |
 |---|---|---|
-| `macserver-ops` | `list_services`, `host_health`, `tail_log`, `restart_service`, `alfred_ping`, `backup_status` | restart only the launchd jobs the config marks restartable |
+| `homelab-host` | `list_services`, `host_health`, `tail_log`, `restart_service`, `health_check`, `backup_status` | restart only the services the config marks restartable |
 | `minecraft` | `server_status`, `list_players`, `whitelist`, `whitelist_add/remove`, `say`, `backup_world`, `list_backups`, `restart_server`, `server_log` | via RCON on the host; restart refuses while players are online or can't be counted |
-| `hx510-router` | `router_session_status`, `router_overview`, `router_clients`, `router_read` | nothing (read-only) |
-| `pc-health` | `smart_report`, `disks_and_volumes`, `temperatures`, `storage_errors`, `backup_drive_status` | nothing (read-only) |
-| `budget` | `week_report`, `saved_report`, `list_saved_reports`, `search_spending`, `suggest_rules`, `accounts` | only its own report files; never budget rules |
 
 ## Safety design
 
@@ -55,9 +52,9 @@ canned mock, so no hardware is touched and disruptive tools can be tested safely
 - knowing when no tool is needed.
 
 ```bash
-uv sync --group eval
-uv run --group eval python evals/agent_eval.py --dry-run                 # free: validates scenarios against the schemas
-uv run --group eval python evals/agent_eval.py --model claude-opus-5-5    # needs Claude API credentials
+uv sync --group eval --group examples
+uv run --group eval --group examples python evals/agent_eval.py --dry-run                 # free: validates scenarios against the schemas
+uv run --group eval --group examples python evals/agent_eval.py --model claude-opus-5-5    # needs Claude API credentials
 ```
 
 ## Setup

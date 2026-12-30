@@ -13,7 +13,7 @@ HOME = os.path.expanduser("~")
 UID = os.getuid() if hasattr(os, "getuid") else 0  # always set on the Mac; lets tests import this on Windows
 
 try:
-    CONFIG  # prepended by homelab_mcp.common.run_remote: the [mac] section of homelab.toml
+    CONFIG  # prepended by homelab_mcp.common.run_remote: the [host] section of homelab.toml
 except NameError:
     CONFIG = {}
 
@@ -140,9 +140,9 @@ def restart(a):
     return {"restarted": label, "now": job_state(label, disabled_jobs())}
 
 
-def alfred_ping(_):
+def health_check(_):
     if not PING_URL:
-        raise Fail("No [mac].ping_url configured.")
+        raise Fail("No [host].ping_url configured.")
     try:
         with urllib.request.urlopen(PING_URL, timeout=5) as r:
             return {"http_status": r.status, "body": json.loads(r.read().decode())}
@@ -152,7 +152,7 @@ def alfred_ping(_):
 
 def backup_status(_):
     if not BACKUP.get("label") or not BACKUP.get("log"):
-        raise Fail("No [mac.backup] label/log configured.")
+        raise Fail("No [host.backup] label/log configured.")
     dis = disabled_jobs()
     path = os.path.join(HOME, BACKUP["log"])
     tail = tail_file(path, 25) if os.path.exists(path) else []
@@ -162,7 +162,7 @@ def backup_status(_):
 
 
 ACTIONS = {"services": services, "health": health, "tail_log": tail_log, "restart": restart,
-           "alfred_ping": alfred_ping, "backup_status": backup_status}
+           "health_check": health_check, "backup_status": backup_status}
 
 
 def dispatch(req):

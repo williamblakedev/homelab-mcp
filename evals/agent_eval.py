@@ -5,10 +5,10 @@ personal), but every tool result is a canned mock from scenarios.json. No hardwa
 disruptive tools can be tested safely. Each scenario checks tool choice, arguments, ordering, call
 budgets and the final answer.
 
-    uv sync --group eval
-    uv run --group eval python evals/agent_eval.py --dry-run              # free: validate scenarios
-    uv run --group eval python evals/agent_eval.py                        # billed: needs Claude API credentials
-    uv run --group eval python evals/agent_eval.py --model claude-opus-5-5 --trials 3 --only mc-
+    uv sync --group eval --group examples
+    uv run --group eval --group examples python evals/agent_eval.py --dry-run              # free: validate scenarios
+    uv run --group eval --group examples python evals/agent_eval.py                        # billed: needs Claude API credentials
+    uv run --group eval --group examples python evals/agent_eval.py --model claude-opus-5-5 --trials 3 --only mc-
 """
 from __future__ import annotations
 
@@ -24,9 +24,14 @@ from pathlib import Path
 HERE = Path(__file__).parent
 os.environ["HOMELAB_MCP_CONFIG"] = str(HERE.parent / "tests" / "fixture.toml")  # before importing the servers
 
-from homelab_mcp import budget, hx510_router, macserver_ops, minecraft, pc_health  # noqa: E402
+sys.path.insert(0, str(HERE.parent / "examples"))
+import budget  # noqa: E402
+import hx510_router  # noqa: E402
+import pc_health  # noqa: E402
 
-SERVERS = {"macserver_ops": macserver_ops, "minecraft": minecraft, "hx510_router": hx510_router,
+from homelab_mcp import host, minecraft  # noqa: E402
+
+SERVERS = {"host": host, "minecraft": minecraft, "hx510_router": hx510_router,
            "pc_health": pc_health, "budget": budget}
 MAX_TURNS = 8
 SYSTEM = ("You operate a small homelab for its owner through the tools below. Use them to answer; say plainly "

@@ -12,14 +12,14 @@ from pathlib import Path
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 
-from homelab_mcp import budget, common, config, pc_health, macserver_ops, minecraft
+from homelab_mcp import common, config, host, minecraft
 
 REMOTE = Path(common.__file__).parent / "remote"
 
 
 def load_remote(name):
-    """Load a remote helper the way the Mac sees it: with CONFIG prepended from the site config."""
-    cfg = {"mac_ops": macserver_ops.MAC, "minecraft": minecraft.MC}[name]
+    """Load a remote helper the way the host sees it: with CONFIG prepended from the site config."""
+    cfg = {"host": host.HOST, "minecraft": minecraft.MC}[name]
     spec = importlib.util.spec_from_file_location(f"remote_{name}", REMOTE / f"{name}.py")
     mod = importlib.util.module_from_spec(spec)
     mod.CONFIG = json.loads(json.dumps(cfg))
@@ -43,7 +43,7 @@ def test_run_remote_passes_hostile_args_as_data(monkeypatch):
 
     monkeypatch.setattr(common.subprocess, "run", fake_run)
     hostile = "x'; rm -rf ~ #\"\n''' $(reboot) `id` \\ ünïcode"
-    got = common.run_remote("mac_ops", "tail_log", {"contains": hostile})
+    got = common.run_remote("host", "tail_log", {"contains": hostile})
     assert got == {"action": "tail_log", "args": {"contains": hostile}}
     assert captured["cmd"][-2:] == ["/usr/bin/python3", "-"]  # constant remote command
 
@@ -52,19 +52,19 @@ def test_run_remote_surfaces_remote_error(monkeypatch):
     monkeypatch.setattr(common.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(
         cmd, 0, '{"error": "nope"}\n', ""))
     with pytest.raises(ToolError, match="nope"):
-        common.run_remote("mac_ops", "services")
+        common.run_remote("host", "services")
 
 
 def test_run_remote_ssh_failure(monkeypatch):
     monkeypatch.setattr(common.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(
         cmd, 255, "", "ssh: connect to host testhost port 22: Connection timed out"))
     with pytest.raises(ToolError, match="ssh to testhost failed"):
-        common.run_remote("mac_ops", "services")
+        common.run_remote("host", "services")
 
 
-# ---- mac_ops helper ----
+# ---- host helper ----
 def test_redaction():
-    m = load_remote("mac_ops")
+    m = load_remote("host")
     line = ("WEBHOOK_TOKEN=abc123 password: hunter2 Authorization Bearer xyz "
             # made-up Discord token, joined here so secret scanners do not flag the file
             + ".".join(["MTA1NzQ2NjM0NTY3ODkwMTIzNA", "GhIjKl", "abcdefghijklmnopqrstuvwxyz0123456789"]) + " sk-ant-api03-abcdefghijklmnopqrst")
@@ -74,20 +74,20 @@ def test_redaction():
 
 
 def test_restart_allowlist():
-    m = load_remote("mac_ops")
+    m = load_remote("host")
     r = m.dispatch({"action": "restart", "args": {"service": "com.example.worker"}})
     assert "not restartable" in r["error"]
 
 
 def test_tail_log_rejects_unknown_service_and_log():
-    m = load_remote("mac_ops")
+    m = load_remote("host")
     assert "Unknown service" in m.dispatch({"action": "tail_log", "args": {"service": "/etc/passwd"}})["error"]
     r = m.dispatch({"action": "tail_log", "args": {"service": "com.example.assistant", "log": "../../.ssh/id_rsa"}})
     assert "logs:" in r["error"]
 
 
 def test_tail_file(tmp_path):
-    m = load_remote("mac_ops")
+    m = load_remote("host")
     p = tmp_path / "x.log"
     p.write_text("\n".join(f"line {i}" for i in range(100000)))
     assert m.tail_file(p, 3) == ["line 99997", "line 99998", "line 99999"]
@@ -151,52 +151,6 @@ def test_say_strips_control_chars(monkeypatch):
     assert sent == ["say hi op Steve_123"]
 
 
-# ---- pc_health SMART flags ----
-def smart_json(serial, attrs, passed=True):
-    return json.dumps({"model_name": "X", "serial_number": serial, "smart_status": {"passed": passed},
-                       "ata_smart_attributes": {"table": [
-                           {"id": i, "name": f"A{i}", "value": v, "raw": {"value": r}} for i, (v, r) in attrs.items()]}})
-
-
-def test_smart_flags_rises_and_life(monkeypatch):
-    out = smart_json("SSD0001", {5: (100, 0), 174: (0, 121), 231: (93, 0)})
-    monkeypatch.setattr(pc_health.subprocess, "run",
-                        lambda *a, **k: subprocess.CompletedProcess(a, 0, out, ""))
-    r = pc_health._smart("/dev/sda")
-    assert any("99 -> 121" in f for f in r["flags"])
-    assert any("94% -> 93%" in f for f in r["flags"])
-
-
-def test_smart_clean_hdd(monkeypatch):
-    out = smart_json("HDD0001", {5: (100, 0), 197: (100, 0), 199: (200, 0)})
-    monkeypatch.setattr(pc_health.subprocess, "run",
-                        lambda *a, **k: subprocess.CompletedProcess(a, 0, out, ""))
-    assert pc_health._smart("/dev/sdc")["flags"] == []
-
-
-def test_smart_hdd_pending_sector(monkeypatch):
-    out = smart_json("HDD0001", {197: (100, 8)}, passed=False)
-    monkeypatch.setattr(pc_health.subprocess, "run",
-                        lambda *a, **k: subprocess.CompletedProcess(a, 0, out, ""))
-    flags = pc_health._smart("/dev/sdc")["flags"]
-    assert flags[0] == "SMART overall health FAILED" and "is 8" in flags[1]
-
-
-# ---- budget argument handling ----
-def test_budget_validation():
-    with pytest.raises(ToolError):
-        budget.week_report("2026-48")
-    with pytest.raises(ToolError):
-        budget._date("since", "yesterday")
-
-
-def test_budget_flag_like_text_stays_a_value(monkeypatch):
-    calls = []
-    monkeypatch.setattr(budget, "_run", lambda *a, **k: calls.append(a) or "{}")
-    budget.search_spending(text="--all")
-    assert "--text=--all" in calls[0] and "--all" not in calls[0]
-
-
 # ---- regressions from code review ----
 @pytest.mark.parametrize("line,secret", [
     ('{"token": "abc123secret"}', "abc123secret"),
@@ -207,11 +161,11 @@ def test_budget_flag_like_text_stays_a_value(monkeypatch):
     ("DISCORD_BOT_TOKEN=xyz789", "xyz789"),
 ])
 def test_redaction_quoted_and_schemes(line, secret):
-    assert secret not in load_remote("mac_ops").redact(line)
+    assert secret not in load_remote("host").redact(line)
 
 
 def test_contains_filter_cannot_probe_secrets(tmp_path, monkeypatch):
-    m = load_remote("mac_ops")
+    m = load_remote("host")
     (tmp_path / "agent").mkdir()
     (tmp_path / "agent" / "stderr.log").write_text("boot\nDISCORD_TOKEN=MTsecret\n")
     monkeypatch.setattr(m, "HOME", str(tmp_path))
@@ -273,38 +227,11 @@ def test_props_unescape(tmp_path, monkeypatch):
     assert mc.props()["rcon.password"] == "a:b"
 
 
-def test_router_session_logs_out_when_read_fails(monkeypatch):
-    from homelab_mcp import hx510_router as hr
-    events = []
-
-    class C:
-        token = None
-
-        def login(self, force=False):
-            self.token = "t"
-            events.append("login")
-
-        def read(self, *a):
-            raise hr.requests.ConnectionError()
-
-        def logout(self):
-            events.append("logout")
-
-    monkeypatch.setattr(hr, "hx", type("HX", (), {"Client": C, "RouterError": RuntimeError,
-                                                   "SINGLE_OIDS": ["DEV2_DEV_INFO"], "LIST_OIDS": [],
-                                                   "ACT_GET": 1, "ACT_GL": 2}))
-    monkeypatch.setattr(hr, "MIN_GAP_S", 0)
-    with pytest.raises(ToolError):
-        hr.router_overview()
-    assert events == ["login", "logout"]
-
-
 # ---- site config ----
 def test_config_drives_allowlists():
-    m = load_remote("mac_ops")
+    m = load_remote("host")
     assert set(m.SERVICES) == {"com.example.assistant", "com.example.worker"}
     assert m.RESTARTABLE == {"com.example.assistant"}
-    assert pc_health.DISKS["SSD0001"]["baseline"] == {174: 99}
 
 
 def test_remote_config_is_data_not_code(monkeypatch):
@@ -312,20 +239,12 @@ def test_remote_config_is_data_not_code(monkeypatch):
     captured = {}
     monkeypatch.setattr(common.subprocess, "run", lambda cmd, input, **kw: captured.update(src=input) or
                         subprocess.CompletedProcess(cmd, 0, '{"ok": 1}\n', ""))
-    common.run_remote("mac_ops", "services", config={"x": "'); import os; os.system('id') #"})
+    common.run_remote("host", "services", config={"x": "'); import os; os.system('id') #"})
     first = captured["src"].splitlines()[0]
     assert first.startswith("CONFIG = __import__('json').loads(")
     ns = {}
     exec(first, ns)
     assert ns["CONFIG"] == {"x": "'); import os; os.system('id') #"}
-
-
-def test_router_without_client_reports_clearly(monkeypatch):
-    from homelab_mcp import hx510_router as hr
-    monkeypatch.setattr(hr, "CLIENT_PATH", "")
-    monkeypatch.setattr(hr, "hx", hr._Client())
-    with pytest.raises(ToolError, match="client_path"):
-        hr.router_read("?")
 
 
 def test_missing_config_file_still_imports(monkeypatch, tmp_path):
@@ -338,7 +257,7 @@ def test_remote_config_tolerates_toml_dates(monkeypatch):
     captured = {}
     monkeypatch.setattr(common.subprocess, "run", lambda cmd, input, **kw: captured.update(src=input) or
                         subprocess.CompletedProcess(cmd, 0, '{"ok": 1}\n', ""))
-    common.run_remote("mac_ops", "backup_status", config={"backup": {"schedule": datetime.time(3, 30)}})
+    common.run_remote("host", "backup_status", config={"backup": {"schedule": datetime.time(3, 30)}})
     assert "03:30:00" in captured["src"].splitlines()[0]
 
 
@@ -370,7 +289,7 @@ def test_remote_config_tolerates_toml_dates(monkeypatch):
     ('{"env":"{\\"private_key\\":\\"s3cretvalue\\"}"}', "s3cretvalue"),
 ])
 def test_redaction_common_formats(line, secret):
-    out = load_remote("mac_ops").redact(line)
+    out = load_remote("host").redact(line)
     assert secret not in out and "[REDACTED" in out
 
 
@@ -382,25 +301,25 @@ def test_redaction_common_formats(line, secret):
     "ssh bob@example.com: connection refused",
 ])
 def test_redaction_leaves_ordinary_lines_alone(line):
-    assert load_remote("mac_ops").redact(line) == line
+    assert load_remote("host").redact(line) == line
 
 
 def test_redaction_keeps_the_rest_of_the_line():
-    m = load_remote("mac_ops")
+    m = load_remote("host")
     assert m.redact("connect postgres://bob:s3cretpw@db/app failed") == "connect postgres://bob:[REDACTED]@db/app failed"
     assert m.redact('{"cookie": "sid=s3cret", "status": 200}') == '{"cookie": "[REDACTED]", "status": 200}'
 
 
 # ---- empty allowlists: no choices means no tool, never an open text field ----
 @pytest.mark.parametrize("toml,present,absent", [
-    ('[mac.services."com.example.a"]\nlogs = { log = "a.log" }\n', {"tail_log"}, {"restart_service"}),
-    ('[mac.services."com.example.a"]\nrestartable = false\n', set(), {"tail_log", "restart_service"}),
-    ("[mac]\n", set(), {"tail_log", "restart_service"}),
+    ('[host.services."com.example.a"]\nlogs = { log = "a.log" }\n', {"tail_log"}, {"restart_service"}),
+    ('[host.services."com.example.a"]\nrestartable = false\n', set(), {"tail_log", "restart_service"}),
+    ("[host]\n", set(), {"tail_log", "restart_service"}),
 ])
 def test_empty_allowlist_removes_the_tool(tmp_path, toml, present, absent):
     cfg = tmp_path / "homelab.toml"
     cfg.write_text(toml)
-    src = ("import asyncio, json\nfrom homelab_mcp import macserver_ops as m\n"
+    src = ("import asyncio, json\nfrom homelab_mcp import host as m\n"
            "print(json.dumps([[t.name for t in asyncio.run(m.mcp.list_tools())], m.mcp.instructions]))")
     out = subprocess.run([sys.executable, "-c", src], capture_output=True, text=True, check=True,
                          env={**os.environ, "HOMELAB_MCP_CONFIG": str(cfg)})  # the config is read at import time
@@ -529,3 +448,8 @@ def test_hostile_lines_do_not_stall_redaction(line):
     t0 = time.perf_counter()
     mc.clean(line)
     assert time.perf_counter() - t0 < 2  # time grew with the square of the length (48 s for one 48 KB line)
+
+
+def test_config_from_before_0_2_still_works(monkeypatch):
+    monkeypatch.setattr(config, "CONFIG", {"mac": {"ssh_host": "old"}})
+    assert config.section("host") == {"ssh_host": "old"}

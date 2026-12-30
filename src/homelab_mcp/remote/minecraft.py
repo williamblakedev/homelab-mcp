@@ -1,4 +1,4 @@
-# Runs ON the remote Mac under /usr/bin/python3 (3.9, stdlib only); see mac_ops.py for how it is sent.
+# Runs ON the remote Mac under /usr/bin/python3 (3.9, stdlib only); see host.py for how it is sent.
 # RCON talks to 127.0.0.1 with the password read from server.properties here, so the password never
 # leaves the Mac and nothing extra is exposed to the network by this tool.
 import datetime

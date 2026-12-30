@@ -14,8 +14,34 @@ from pathlib import Path
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from .common import READ, powershell_json
-from .config import instructions, section
+from homelab_mcp.common import READ
+from homelab_mcp.config import instructions, section
+
+
+def _windows_env() -> dict:
+    """MCP clients may start servers with a minimal environment (the Python SDK keeps ~12 vars). Without
+    PSModulePath/windir, Storage cmdlets such as Get-Volume silently return nothing, so fill in defaults."""
+    env = dict(os.environ)
+    root = env.get("SYSTEMROOT") or env.get("SystemRoot") or r"C:\WINDOWS"
+    env.setdefault("windir", root)
+    env.setdefault("ProgramFiles", r"C:\Program Files")
+    env.setdefault("ProgramData", r"C:\ProgramData")
+    env.setdefault("PSModulePath", rf"{root}\system32\WindowsPowerShell\v1.0\Modules;C:\Program Files\WindowsPowerShell\Modules")
+    return env
+
+
+def powershell_json(script: str, timeout: int = 60):
+    """Run a Windows PowerShell script whose last output is ConvertTo-Json, and parse it."""
+    proc = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
+         "$ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; " + script],
+        capture_output=True, text=True, encoding="utf-8", timeout=timeout, stdin=subprocess.DEVNULL,
+        env=_windows_env(),
+    )
+    if proc.returncode != 0 or not proc.stdout.strip():
+        raise ToolError(f"PowerShell failed ({proc.returncode}): {proc.stderr.strip()[-500:]}")
+    return json.loads(proc.stdout)
+
 
 PC = section("pc")
 SMARTCTL = PC.get("smartctl") or r"C:\Program Files\smartmontools\bin\smartctl.exe"

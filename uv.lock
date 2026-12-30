@@ -3,12 +3,12 @@ revision = 5
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
-    "python_full_version == '3.14.*' and platform_python_implementation != 'PyPy'",
-    "python_full_version < '3.14' and platform_python_implementation != 'PyPy'",
     "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'win32'",
     "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform != 'win32'",
+    "python_full_version == '3.14.*' and platform_python_implementation != 'PyPy'",
     "python_full_version == '3.14.*' and platform_python_implementation == 'PyPy' and sys_platform == 'win32'",
     "python_full_version == '3.14.*' and platform_python_implementation == 'PyPy' and sys_platform != 'win32'",
+    "python_full_version < '3.14' and platform_python_implementation != 'PyPy'",
     "python_full_version < '3.14' and platform_python_implementation == 'PyPy' and sys_platform == 'win32'",
     "python_full_version < '3.14' and platform_python_implementation == 'PyPy' and sys_platform != 'win32'",
 ]
@@ -1166,13 +1166,10 @@ wheels = [
 
 [[package]]
 name = "williamblakedev-homelab-mcp"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "." }
 dependencies = [
-    { name = "cryptography" },
-    { name = "keyring" },
     { name = "mcp" },
-    { name = "requests" },
 ]
 
 [package.dev-dependencies]
@@ -1182,15 +1179,20 @@ dev = [
 eval = [
     { name = "anthropic" },
 ]
+examples = [
+    { name = "cryptography" },
+    { name = "keyring" },
+    { name = "requests" },
+]
 
 [package.metadata]
-requires-dist = [
-    { name = "cryptography", specifier = ">=44" },
-    { name = "keyring", specifier = ">=25" },
-    { name = "mcp", specifier = ">=2,<3" },
-    { name = "requests", specifier = ">=2.32" },
-]
+requires-dist = [{ name = "mcp", specifier = ">=2,<3" }]
 
 [package.metadata.requires-dev]
 dev = [{ name = "pytest", specifier = ">=8" }]
 eval = [{ name = "anthropic", specifier = ">=2.14.0" }]
+examples = [
+    { name = "cryptography", specifier = ">=44" },
+    { name = "keyring", specifier = ">=25" },
+    { name = "requests", specifier = ">=2.32" },
+]

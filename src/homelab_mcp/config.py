@@ -30,7 +30,10 @@ CONFIG = load()
 
 
 def section(name: str) -> dict:
-    return dict(CONFIG.get(name) or {})
+    found = CONFIG.get(name)
+    if found is None and name == "host":
+        found = CONFIG.get("mac")  # its name before 0.2
+    return dict(found or {})
 
 
 def instructions(name: str, default: str) -> str:

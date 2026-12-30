@@ -1,7 +1,7 @@
-"""macserver-ops: launchd services, host health and logs on an always-on Mac over SSH.
+"""homelab-host: services, host health and logs on an always-on server over SSH.
 
-Which jobs exist, which logs they have and which may be restarted all come from [mac] in homelab.toml;
-the same allowlists are enforced again on the Mac by remote/mac_ops.py.
+Which jobs exist, which logs they have and which may be restarted all come from [host] in homelab.toml;
+the same allowlists are enforced again on the host by remote/host.py.
 """
 from __future__ import annotations
 
@@ -12,8 +12,8 @@ from mcp.server import MCPServer
 from .common import DISRUPTIVE, READ, run_remote
 from .config import instructions, section
 
-MAC = section("mac")
-_services = MAC.get("services") or {}
+HOST = section("host")
+_services = HOST.get("services") or {}
 _labels = tuple(_services)
 _restartable = tuple(label for label, spec in _services.items() if spec.get("restartable"))
 
@@ -21,18 +21,18 @@ _restartable = tuple(label for label, spec in _services.items() if spec.get("res
 # Literal can't be empty, so a tool with nothing to choose from is left out below.
 
 mcp = MCPServer(
-    "macserver-ops",
-    instructions=instructions("mac", (
-        "Operate an always-on Mac server over SSH: launchd jobs, host health, logs and the nightly backup. "
-        "Reads are safe. " + ("restart_service only accepts the jobs the config marks restartable." if _restartable
-                              else "No job is marked restartable, so there is no restart tool.")
+    "homelab-host",
+    instructions=instructions("host", (
+        "Operate an always-on server over SSH: services, host health, logs and the nightly backup. "
+        "Reads are safe. " + ("restart_service only accepts the services the config marks restartable." if _restartable
+                              else "No service is marked restartable, so there is no restart tool.")
     )),
 )
 
 
 def _remote(action: str, args: dict | None = None, timeout: int = 60) -> dict:
-    return run_remote("mac_ops", action, args, timeout=timeout,
-                      config={k: MAC.get(k) for k in ("services", "ping_url", "backup")})
+    return run_remote("host", action, args, timeout=timeout,
+                      config={k: HOST.get(k) for k in ("services", "ping_url", "backup")})
 
 
 @mcp.tool(annotations=READ)
@@ -71,9 +71,9 @@ if _restartable:
 
 
 @mcp.tool(annotations=READ)
-def alfred_ping() -> dict:
-    """The assistant's own health endpoint ([mac].ping_url, fetched on the Mac)."""
-    return _remote("alfred_ping")
+def health_check() -> dict:
+    """Fetch the configured health URL ([host].ping_url), from the host itself."""
+    return _remote("health_check")
 
 
 @mcp.tool(annotations=READ)
