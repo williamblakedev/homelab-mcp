@@ -36,7 +36,38 @@ SECRET = [
 ]
 
 
+# Colour codes would otherwise sit between a name and its value: ESC[36mtoken ESC[0m=abc
+ANSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[@-Z\\^_])")
+KEY_BEGIN = re.compile(r"-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----")
+KEY_END = re.compile(r"-----END [A-Z ]{0,40}PRIVATE KEY-----")
+# A full line of a key's body, for a log excerpt that starts in the middle of one. Hashes are hex, so they don't match.
+KEY_BODY = re.compile(r"(?:^|\s)(?=\S*[A-Z])(?=\S*[a-z])(?=\S*[0-9+/])[A-Za-z0-9+/]{64,76}={0,2}\s*$")
+KEY_LAST = re.compile(r"(?:^|\s)[A-Za-z0-9+/]{1,76}={0,2}\s*$")
+HIDDEN = "[REDACTED-PRIVATE-KEY]"
+
+
 def redact(text):
+    text = ANSI.sub("", text)
     for pat, rep in SECRET:
         text = pat.sub(rep, text)
     return text
+
+
+def redact_lines(lines):
+    """redact() for consecutive log lines, which also hides private keys spread over several of them."""
+    out, inside = [], 0
+    for raw in lines:
+        line = ANSI.sub("", raw)
+        if KEY_END.search(line) and not KEY_BEGIN.search(line):
+            if not inside and out and KEY_LAST.search(out[-1]):
+                out[-1] = HIDDEN  # the excerpt starts inside a key: its short last line
+            out.append(HIDDEN)
+            inside = 0
+        elif inside or KEY_BODY.search(line):
+            out.append(HIDDEN)
+            inside = max(0, inside - 1)
+        else:
+            out.append(redact(line))
+            begin = KEY_BEGIN.search(line)
+            inside = 200 if begin and not KEY_END.search(line, begin.end()) else 0  # a limit, in case it never ends
+    return out

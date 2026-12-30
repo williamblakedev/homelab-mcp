@@ -1,5 +1,6 @@
 # Runs ON the server, sent ahead of every helper by homelab_mcp.common.run_remote (Python 3.9, stdlib only).
 # One interface over launchd, systemd and Docker. Unit names come from the config, never from the model.
+import fnmatch
 import json
 import os
 import re
@@ -34,15 +35,15 @@ def run_action(actions, req):
         return {"error": "%s: %s" % (type(exc).__name__, exc)}
 
 
-def sh(args, timeout=20):
+def sh(args, timeout=20, merge=False):
     try:
-        p = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
-                           timeout=timeout, env=ENV)
+        p = subprocess.run(args, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT if merge else subprocess.PIPE, stdin=subprocess.DEVNULL, timeout=timeout, env=ENV)
     except FileNotFoundError:
         raise Fail("%s is not installed on the server." % args[0])
     except subprocess.TimeoutExpired:
         raise Fail("%s did not answer within %d s." % (args[0], timeout))
-    return p.returncode, p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace")
+    return p.returncode, p.stdout.decode("utf-8", "replace"), (p.stderr or b"").decode("utf-8", "replace")
 
 
 def svc(name, spec):
@@ -112,11 +113,34 @@ def svc_restart(s):
         raise Fail("Restart failed (%s): %s" % (" ".join(cmd), (err or out).strip()[-300:]))
 
 
+def _sudo_without_password(unit):
+    code, _, _ = sh(["sudo", "-n", "-l", "systemctl", "restart", unit])
+    if code:
+        return False
+    # Allowed, but maybe only with a password, which nobody is there to type. The last matching rule wins.
+    _, rules, _ = sh(["sudo", "-n", "-l"])
+    if "!authenticate" in rules:
+        return True
+    want, free = "%s restart %s" % (shutil.which("systemctl", path=ENV["PATH"]), unit), False
+    for line in rules.splitlines():
+        m = re.match(r"\s*\([^)]*\)\s*(.*)", line)
+        nopass = False
+        for part in (m.group(1).split(", ") if m else []):
+            while True:
+                tag = re.match(r"([A-Z_]+):\s*", part)
+                if not tag:
+                    break
+                nopass = {"NOPASSWD": True, "PASSWD": False}.get(tag.group(1), nopass)
+                part = part[tag.end():]
+            if part == "ALL" or fnmatch.fnmatchcase(want, part) or part == want.split()[0]:
+                free = nopass
+    return free
+
+
 def svc_restart_problem(s):
     """Why a restart would fail, without doing one. None if it should work."""
     if s["manager"] == "systemd" and UID and not s["user"]:
-        code, _, _ = sh(["sudo", "-n", "-l", "systemctl", "restart", s["unit"]])
-        if code:
+        if not _sudo_without_password(s["unit"]):
             return ("sudo won't allow it. Run `sudo visudo -f /etc/sudoers.d/homelab-mcp` on the server and add: "
                     "%s ALL=(root) NOPASSWD: %s restart %s" % (
                         os.environ.get("USER") or "youruser", shutil.which("systemctl", path=ENV["PATH"]), s["unit"]))
@@ -131,10 +155,35 @@ def svc_log(s, lines):
         if "not seeing messages from other users" in err:
             raise Fail("This user can't read the system journal; add it to the systemd-journal group.")
     elif s["manager"] == "docker":
-        code, out, err = sh(["docker", "logs", "--tail", str(lines), s["unit"]])
-        out += err if not code else ""  # containers log to both streams
+        # containers log to both streams; merging them keeps the lines in order
+        code, out, _ = sh(["docker", "logs", "--tail", str(lines), s["unit"]], merge=True)
+        err = out
     else:
         raise Fail("launchd keeps no log of its own; list the job's log files instead.")
     if code:
         raise Fail("Reading the log failed: %s" % err.strip()[-300:])
     return out.splitlines()[-lines:]
+
+
+def open_log(path):
+    # A service that can write to its log folder could swap the log for a link to some other file.
+    if os.path.islink(path):
+        raise Refuse("%s is a symbolic link; list the real path in the config instead." % path)
+    if not os.path.isfile(path):
+        raise Fail("%s does not exist." % path)
+    return os.fdopen(os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)), "rb")
+
+
+def docker_port(s, port):
+    """Where a container's port is reachable on this machine: (address, port). Never a guess: another container
+    may be using the same number."""
+    code, out, err = sh(["docker", "container", "inspect", "--format",
+                         "{{json .NetworkSettings.Ports}}\n{{.HostConfig.NetworkMode}}", s["unit"]])
+    if code:
+        raise Fail("docker failed: %s" % err.strip()[-300:])
+    ports, mode = out.strip().split("\n")
+    if mode == "host":
+        return "127.0.0.1", port
+    for b in (json.loads(ports) or {}).get("%d/tcp" % port) or []:
+        return ("127.0.0.1" if b.get("HostIp") in ("", "0.0.0.0", "::", None) else b["HostIp"]), int(b["HostPort"])
+    raise Fail("Container %s doesn't publish port %d. Publish it on 127.0.0.1 so it can be checked." % (s["unit"], port))

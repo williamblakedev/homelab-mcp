@@ -1,6 +1,7 @@
 """The MCP server class both servers use: every tool call, allowed or refused, goes to an audit log."""
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import sys
@@ -32,11 +33,17 @@ def audit_path() -> Path | None:
     return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "homelab-mcp" / "audit.jsonl"
 
 
+def _open(path: Path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    if hasattr(os, "fchmod"):
+        os.fchmod(fd, 0o600)  # also repairs a file that already existed
+    return os.fdopen(fd, "a", encoding="utf-8")
+
+
 def audit_writable() -> bool:
-    path = audit_path()
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a"):
+        with _open(audit_path()):
             return True
     except OSError:
         return False
@@ -47,12 +54,10 @@ def _write(entry: dict) -> None:
     if path is None:
         return
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
         if path.exists() and path.stat().st_size > MAX_BYTES:
             path.replace(path.with_name(path.name + ".1"))
         line = json.dumps(entry) + "\n"
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-        with os.fdopen(fd, "a", encoding="utf-8") as f:
+        with _open(path) as f:
             f.write(line)
     except OSError as exc:  # stdout belongs to the MCP protocol
         print(f"homelab-mcp: can't write the audit log {path}: {exc}", file=sys.stderr)
@@ -74,6 +79,10 @@ class HomelabServer(MCPServer):
                                        "tool": name, "args": {k: redact(str(v))[:200] for k, v in arguments.items()}}
         try:
             result = await super().call_tool(name, arguments, context)
+        except asyncio.CancelledError:
+            _write({**entry, "outcome": "cancelled", "detail": "It may still have finished on the server.",
+                    "seconds": round(time.monotonic() - t0, 1)})
+            raise
         except Exception as exc:
             _write({**entry, "outcome": _outcome(exc), "detail": redact(str(exc))[:300], "seconds": round(time.monotonic() - t0, 1)})
             raise

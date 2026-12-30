@@ -18,6 +18,8 @@ import pytest
 from mcp.client.session import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
+from homelab_mcp import common
+
 pytestmark = pytest.mark.skipif(not os.environ.get("HOMELAB_MCP_INTEGRATION"), reason="set HOMELAB_MCP_INTEGRATION=1")
 HERE = Path(__file__).parent
 SYSTEMD = """
@@ -174,20 +176,29 @@ def test_key_locked_to_the_agent(box):
 
 def test_docker(tmp_path):
     name = f"homelab-mcp-test-{uuid.uuid4().hex[:8]}"
-    docker("run", "-d", "--name", name, "--memory", "32m", "alpine:3.20", "sh", "-c",
-           "echo out token=fake-out; echo err token=fake-err >&2; trap 'exit 0' TERM; while :; do sleep 0.2; done")
+    docker("run", "-d", "--name", name, "--memory", "32m", "-p", "127.0.0.1::25565", "alpine:3.20", "sh", "-c",
+           "echo err token=fake-err >&2; sleep 0.5; echo out token=fake-out; trap 'exit 0' TERM; while :; do sleep 0.2; done")
     try:
         cfg = tmp_path / "homelab.toml"
         cfg.write_text(f'[host]\nssh_host = "local"\n[host.services.app]\nmanager = "docker"\nunit = "{name}"\n'
                        'logs = {{ out = "@manager" }}\nrestartable = true\n'.replace("{{", "{").replace("}}", "}") +
                        '[host.services.gone]\nmanager = "docker"\nunit = "homelab-mcp-test-none"\nrestartable = true\n')
+        time.sleep(1)
         started = docker("inspect", "-f", "{{.State.StartedAt}}", name)
         r = call(cfg, ("list_services", {}), ("tail_log", {"service": "app"}), ("restart_service", {"service": "app"}),
                  ("restart_service", {"service": "gone"}))
         svc = {s["label"]: s for s in json.loads(r[0][1])["services"]}
         assert svc["app"]["state"] == "running" and svc["gone"]["state"] == "not found"
+        assert json.loads(r[1][1])["lines"] == ["err token=[REDACTED]", "out token=[REDACTED]"]  # in order
         assert "out token=[REDACTED]" in r[1][1] and "err token=[REDACTED]" in r[1][1] and "fake-" not in r[1][1]
         assert not r[2][0] and docker("inspect", "-f", "{{.State.StartedAt}}", name) != started
         assert r[3][0] and "does not know" in r[3][1]
+        ns = {}
+        for f in ("redact", "services"):
+            exec((Path(common.REMOTE_DIR) / f"{f}.py").read_text(), ns)
+        published = docker("port", name, "25565/tcp").rsplit(":", 1)[1]
+        assert ns["docker_port"](ns["svc"](name, {"manager": "docker"}), 25565) == ("127.0.0.1", int(published))
+        with pytest.raises(ns["Fail"], match="doesn't publish"):
+            ns["docker_port"](ns["svc"](name, {"manager": "docker"}), 25575)
     finally:
         subprocess.run(["docker", "rm", "-f", name], capture_output=True)

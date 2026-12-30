@@ -8,7 +8,7 @@ budgets and the final answer.
     uv sync --group eval --group examples
     uv run --group eval --group examples python evals/agent_eval.py --dry-run              # free: validate scenarios
     uv run --group eval --group examples python evals/agent_eval.py                        # billed: needs Claude API credentials
-    uv run --group eval --group examples python evals/agent_eval.py --model claude-opus-5-5 --trials 3 --only mc-
+    uv run --group eval --group examples python evals/agent_eval.py --model claude-opus-5-6 --trials 3 --only mc-
 """
 from __future__ import annotations
 
@@ -68,8 +68,7 @@ def run_scenario(client, model: str, effort: str, tools: list[dict], system: str
         try:
             resp = client.beta.messages.create(
                 model=model, max_tokens=16000, system=system, tools=tools, messages=messages,
-                output_config={"effort": effort},
-                betas=["server-side-fallback-2026-07-01"], fallbacks="default",
+                output_config={"effort": effort},  # no fallback model: each result must belong to one model
             )
         except anthropic.APIStatusError as exc:
             return {"id": scenario["id"], "error": f"API {exc.status_code}: {exc.message}", "calls": calls}
@@ -194,7 +193,7 @@ def validate(scenarios: list[dict], tools: list[dict]) -> list[str]:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--model", default="claude-sonnet-5-5")
+    ap.add_argument("--model", default="claude-sonnet-5-6")
     ap.add_argument("--effort", default="medium", choices=["low", "medium", "high", "xhigh", "max"])
     ap.add_argument("--trials", type=int, default=1)
     ap.add_argument("--parallel", type=int, default=4, help="scenarios to run at once")

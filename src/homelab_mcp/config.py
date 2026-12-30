@@ -68,6 +68,14 @@ def problems(cfg: dict) -> list[str]:
                     out.append(f'[{key}.services.{label}] logs must look like {{ name = "path" }}')
                 if not isinstance(spec.get("restartable", False), bool):
                     out.append(f"[{key}.services.{label}] restartable must be true or false")
+    mc = cfg.get("minecraft")
+    host = cfg.get("host", cfg.get("mac"))
+    if isinstance(mc, dict) and isinstance(host, dict) and isinstance(host.get("services"), dict):
+        unit = str(mc.get("unit") or mc.get("launchd_label")).removesuffix(".service")
+        for label, spec in host["services"].items():
+            if isinstance(spec, dict) and spec.get("restartable") and str(spec.get("unit") or label).removesuffix(".service") == unit:
+                out.append(f"[host.services.{label}] is the Minecraft server. Remove `restartable` here, or it can be "
+                           "restarted without checking for players")
     return out
 
 

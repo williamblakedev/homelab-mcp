@@ -21,7 +21,12 @@ AGENT_STEPS = """Wrote {py} and {cfg}.
 4. In ~/.ssh/config, add a host alias that uses that key with `IdentitiesOnly yes`.
 5. In homelab.toml, set [host].ssh_host to that alias and `agent = true`.
 
-Run this again, and copy the new files, after changing the allowlist or updating homelab-mcp."""
+Run this again after changing the allowlist or updating homelab-mcp, and copy the new files over."""
+AGENT_UPDATE = """Wrote {py} and {cfg}.
+
+{cfg} is the allowlist the server will use. Check it, then copy both files with your normal SSH login, because
+the homelab-mcp key can't copy files:
+     scp {py} {cfg} <your normal SSH login>:.homelab-mcp/"""
 
 
 def serve_host(_):
@@ -84,9 +89,8 @@ def doctor(_) -> int:
         say(not s["problems"], f"{s['label']}: {s['state'] or 'unknown'}", "\n      ".join(s["problems"]))
     if mc := config.section("minecraft"):
         try:
-            st = common.run_remote("minecraft", "status", config=mc)
-            say("error" not in st["process"], f"minecraft: {st['process'].get('state', 'unknown')}", st["process"].get("error", ""))
-            say(st["rcon_enabled"], "minecraft: RCON", "Set enable-rcon=true and rcon.password in server.properties.")
+            st = common.run_remote("minecraft", "check", config=mc)
+            say(not st["problems"], f"minecraft: {st['state']}", "\n      ".join(st["problems"]))
         except ToolError as exc:
             say(False, f"minecraft: {exc}")
     print("\nAll good." if not bad else f"\n{bad} problem(s) to fix.")
@@ -96,7 +100,10 @@ def doctor(_) -> int:
 def agent(a) -> int:
     from . import agent_bundle, common
     py, cfg = agent_bundle.build(Path(a.dir))
-    print(AGENT_STEPS.format(py=py, cfg=cfg, host=common.SSH_HOST or "<server>", python=common.PYTHON))
+    if common.AGENT:  # already set up; its key can't copy files
+        print(AGENT_UPDATE.format(py=py, cfg=cfg))
+    else:
+        print(AGENT_STEPS.format(py=py, cfg=cfg, host=common.SSH_HOST or "<server>", python=common.PYTHON))
     return 0
 
 

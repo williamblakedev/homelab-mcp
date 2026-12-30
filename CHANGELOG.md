@@ -9,6 +9,9 @@
 - Overriding the player check needs the user's own approval, asked through the MCP client.
 - Redaction no longer slows down sharply on very long lines.
 - Log files that are symbolic links are refused.
+- The helper runs with Python's isolated mode, so a stray `json.py` in the current or home folder can't run.
+- Private keys spread over several log lines, and secrets split by colour codes, are redacted.
+- Backups of a world no longer prune those of another world whose name starts the same.
 - `restartable` must be exactly `true`; other values used to count as yes.
 
 ### Added

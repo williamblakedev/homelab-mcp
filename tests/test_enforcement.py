@@ -3,6 +3,7 @@ import asyncio
 import json
 import subprocess
 import sys
+import time
 
 import pytest
 from mcp.client.client import Client
@@ -155,3 +156,31 @@ def test_agent_works_and_checks_versions(agent, monkeypatch, tmp_path):
 def test_agent_ignores_anything_but_requests(agent, sent):
     out = common.subprocess.run([], input=sent, capture_output=True, text=True)
     assert "only accepts" in json.loads(out.stdout)["error"]
+
+
+def test_audit_records_cancelled_calls(monkeypatch, audit):
+    async def go():
+        task = asyncio.create_task(host.mcp.call_tool("list_services", {}))
+        await asyncio.sleep(0.1)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    monkeypatch.setattr(host, "_remote", lambda *a, **k: time.sleep(0.4) or {})
+    asyncio.run(go())
+    assert audit()[-1]["outcome"] == "cancelled"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes")
+def test_checking_the_audit_log_keeps_it_private(audit, tmp_path):
+    (tmp_path / "audit.jsonl").write_text("")
+    (tmp_path / "audit.jsonl").chmod(0o644)
+    assert server.audit_writable() and (tmp_path / "audit.jsonl").stat().st_mode & 0o077 == 0
+
+
+def test_agent_update_steps_do_not_use_the_locked_key(tmp_path, monkeypatch, capsys):
+    from homelab_mcp import cli
+    for on in (False, True):
+        monkeypatch.setattr(common, "AGENT", on)
+        cli.main(["agent", str(tmp_path)])
+        out = capsys.readouterr().out
+        assert ("testhost" in out) is not on and ("normal SSH login" in out) is on

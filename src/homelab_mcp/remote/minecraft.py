@@ -18,7 +18,7 @@ except NameError:
 
 ROOT = os.path.expanduser(CONFIG.get("root") or "~/minecraft")
 BACKUPS = os.path.join(ROOT, "backups")
-KEEP_BACKUPS = int(CONFIG.get("keep_backups") or 10)
+KEEP_BACKUPS = max(1, int(CONFIG.get("keep_backups") or 10))
 NAME = re.compile(r"^[A-Za-z0-9_]{3,16}$")
 PUBLIC_ADDRESS = CONFIG.get("public_address") or None
 
@@ -64,8 +64,15 @@ def _read_varint(sock):
         shift += 7
 
 
-def ping(port):
-    with socket.create_connection(("127.0.0.1", port), timeout=5) as s:
+def address(port):
+    """Where this server's port really is. A container's own port number says nothing about the host's."""
+    s = job()
+    return docker_port(s, port) if s["manager"] == "docker" else ("127.0.0.1", port)
+
+
+def ping(addr):
+    port = addr[1]
+    with socket.create_connection(addr, timeout=5) as s:
         host = b"127.0.0.1"
         hs = _varint(0) + _varint(0xFFFFFFFF) + _varint(len(host)) + host + struct.pack(">H", port) + _varint(1)
         s.sendall(_varint(len(hs)) + hs + _varint(1) + _varint(0))
@@ -83,8 +90,8 @@ def ping(port):
 
 # ---- RCON ----
 class Rcon:
-    def __init__(self, port, password):
-        self.s = socket.create_connection(("127.0.0.1", port), timeout=10)
+    def __init__(self, addr, password):
+        self.s = socket.create_connection(addr, timeout=10)
         self.rid = 0
         if self._send(3, password)[0] == -1:
             raise Fail("RCON login refused")
@@ -118,7 +125,7 @@ def rcon():
     if p.get("enable-rcon") != "true" or not p.get("rcon.password"):
         raise Fail("RCON is not enabled in server.properties, so this action is unavailable.")
     try:
-        return Rcon(int(p.get("rcon.port", "25575")), p["rcon.password"])
+        return Rcon(address(int(p.get("rcon.port", "25575"))), p["rcon.password"])
     except OSError as exc:
         raise Fail("Server is not accepting RCON (%s). Is it running?" % exc)
 
@@ -134,7 +141,7 @@ def run_cmds(*cmds):
 # ---- actions ----
 def online_players():
     p = props()
-    st = ping(int(p.get("server-port", "25565")))
+    st = ping(address(int(p.get("server-port", "25565"))))
     pl = st.get("players") or {}  # some servers hide it
     return pl.get("online", 0), [x.get("name") for x in pl.get("sample") or []], st
 
@@ -226,9 +233,11 @@ def backup(_):
         finally:
             r.close()
     removed = []
-    for old in sorted(glob.glob(os.path.join(BACKUPS, "%s-*.tar.gz" % level)))[:-KEEP_BACKUPS]:
-        os.remove(old)
-        removed.append(os.path.basename(old))
+    # The whole name must match, or "world" would also prune the backups of "world-creative"
+    mine = sorted(f for f in os.listdir(BACKUPS) if re.match(re.escape(level) + r"-\d{8}-\d{6}\.tar\.gz$", f))
+    for old in mine[:-KEEP_BACKUPS]:
+        os.remove(os.path.join(BACKUPS, old))
+        removed.append(old)
     return {"backup": dest, "size_mib": round(os.path.getsize(dest) / 2**20, 1), "rcon": notes,
             "pruned": removed, "kept": KEEP_BACKUPS}
 
@@ -281,13 +290,13 @@ def clean(line):
     return IP.sub("[REDACTED-IP]", LOGIN_COMMAND.sub(r"\1[REDACTED]", redact(line)))
 
 
-EVENT = re.compile(r"(joined the game|left the game|lost connection|<[^>]+>|\[Server\]|issued server command|"
+EVENT = re.compile(r"(joined the game|left the game|lost connection|<[^<>]{1,64}>|\[Server\]|issued server command|"
                    r"has made the advancement|was slain|died|ERROR|Exception|Can't keep up)")
 
 
 def log(a):
     lines = max(1, min(int(a.get("lines", 100)), 500))
-    with open(os.path.join(ROOT, "logs", "latest.log"), "rb") as f:
+    with open_log(os.path.join(ROOT, "logs", "latest.log")) as f:
         f.seek(0, 2)
         size = f.tell()
         start = max(0, size - 400000)
@@ -297,10 +306,27 @@ def log(a):
         text = text[1:]  # probably cut in half, which could hide the "token=" that marks a secret
     if a.get("events_only"):
         text = [l for l in text if EVENT.search(l)]
-    return {"lines": [clean(l) for l in text[-lines:]]}
+    return {"lines": [clean(l) for l in redact_lines(text[-lines:])]}
 
 
-ACTIONS = {"status": status, "players": players, "whitelist_list": whitelist_list, "whitelist_add": whitelist_add,
+def check(_):
+    """For `homelab-mcp doctor`: does everything the tools rely on really answer?"""
+    issues = []
+    for what, test in (("status", online_players), ("RCON", lambda: run_cmds("list"))):
+        try:
+            test()
+        except (OSError, Fail, ValueError) as exc:
+            issues.append("%s: %s" % (what, exc))
+    st = svc_state(job())
+    if st["running"] is None:
+        issues.insert(0, "the service manager doesn't know this unit")
+    why = svc_restart_problem(job())
+    if why:
+        issues.append("restart: " + why)
+    return {"state": st["state"], "problems": issues}
+
+
+ACTIONS = {"check": check, "status": status, "players": players, "whitelist_list": whitelist_list, "whitelist_add": whitelist_add,
            "whitelist_remove": whitelist_remove, "say": say, "backup": backup, "list_backups": list_backups,
            "restart": restart, "log": log}
 

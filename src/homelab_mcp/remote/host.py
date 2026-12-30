@@ -97,15 +97,6 @@ def _health_mac():
     }
 
 
-def open_log(path):
-    # A service that can write to its log folder could swap the log for a link to some other file.
-    if os.path.islink(path):
-        raise Refuse("%s is a symbolic link; list the real path in the config instead." % path)
-    if not os.path.isfile(path):
-        raise Fail("%s does not exist." % path)
-    return os.fdopen(os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)), "rb")
-
-
 def tail_file(path, lines):
     with open_log(path) as f:
         f.seek(0, 2)
@@ -138,7 +129,7 @@ def tail_log(a):
         about = {"path": path, "size_kib": st.st_size // 1024,
                  "modified": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(st.st_mtime))}
     # Redact BEFORE filtering, or `contains` could be used to guess a secret one character at a time.
-    out = [redact(l) for l in raw]
+    out = redact_lines(raw)
     grep = a.get("contains")
     if grep:
         out = [l for l in out if grep.lower() in l.lower()]
@@ -170,11 +161,11 @@ def backup_status(_):
         raise Fail("No [host.backup] service/log configured.")
     out = {"job": job_state(label), "schedule": BACKUP.get("schedule"), "log_modified": None, "log_tail": []}
     if BACKUP["log"] == "@manager":
-        out["log_tail"] = [redact(l) for l in svc_log(svc(label, SPECS.get(label) or {}), 25)]
+        out["log_tail"] = redact_lines(svc_log(svc(label, SPECS.get(label) or {}), 25))
         return out
     path = os.path.join(HOME, BACKUP["log"])
     if os.path.exists(path):
-        out["log_tail"] = [redact(l) for l in tail_file(path, 25)]
+        out["log_tail"] = redact_lines(tail_file(path, 25))
         out["log_modified"] = time.strftime("%Y-%m-%d %H:%M", time.localtime(os.stat(path).st_mtime))
     return out
 

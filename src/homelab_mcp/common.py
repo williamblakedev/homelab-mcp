@@ -48,13 +48,16 @@ def payload(script: str, action: str, args: dict | None, config: dict | None) ->
 
 def run_remote(script: str, action: str, args: dict | None = None, timeout: int = 60,
                config: dict | None = None) -> dict:
-    """Run one action of remote/<script>.py on the server. The remote command line is constant (`<python> -`)."""
+    """Run one action of remote/<script>.py on the server. The remote command line is constant (`<python> -I -`).
+
+    -I matters: without it Python imports from the current folder first, so a stray json.py there would run.
+    """
     if not SSH_HOST:
         raise ToolError("Set [host].ssh_host in homelab.toml. `homelab-mcp init` writes one, and `homelab-mcp doctor` checks it.")
     try:
         proc = subprocess.run(
-            [PYTHON, "-"] if SSH_HOST == "local"
-            else ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "--", SSH_HOST, PYTHON, "-"],
+            [PYTHON, "-I", "-"] if SSH_HOST == "local"
+            else ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "--", SSH_HOST, PYTHON, "-I", "-"],
             input=payload(script, action, args, config), capture_output=True, text=True, encoding="utf-8",
             timeout=timeout,
         )

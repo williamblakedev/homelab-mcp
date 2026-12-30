@@ -46,7 +46,7 @@ def test_run_remote_passes_hostile_args_as_data(monkeypatch):
     hostile = "x'; rm -rf ~ #\"\n''' $(reboot) `id` \\ ünïcode"
     got = common.run_remote("host", "tail_log", {"contains": hostile})
     assert (got["action"], got["args"]) == ("tail_log", {"contains": hostile})
-    assert captured["cmd"][-2:] == ["/usr/bin/python3", "-"]  # constant remote command
+    assert captured["cmd"][-3:] == ["/usr/bin/python3", "-I", "-"]  # constant remote command
 
 
 def test_run_remote_surfaces_remote_error(monkeypatch):
@@ -137,7 +137,7 @@ def test_rcon_against_fake_server():
 
     t = threading.Thread(target=serve, daemon=True)
     t.start()
-    r = mc.Rcon(srv.getsockname()[1], "pw")
+    r = mc.Rcon(srv.getsockname(), "pw")
     assert r.cmd("list") == "ran: list"
     r.close()
     t.join(2)
@@ -441,14 +441,110 @@ def test_the_script_that_is_really_sent_redacts(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("line", ["a-" * 100_000, "authorization" + " " * 100_000, "token" * 40_000, "1.2.3." * 30_000,
-                                  "/a:" * 60_000, "a:" * 100_000], ids=lambda s: s[:14])
+                                  "/a:" * 60_000, "<" * 200_000, "\x1b[" * 50_000, "\x1b]" * 50_000, "a:" * 100_000], ids=lambda s: s[:14])
 def test_hostile_lines_do_not_stall_redaction(line):
     mc = load_remote("minecraft")
     t0 = time.perf_counter()
     mc.clean(line)
+    mc.redact_lines([line])
+    mc.EVENT.search(line)
     assert time.perf_counter() - t0 < 2  # time grew with the square of the length (48 s for one 48 KB line)
 
 
 def test_config_from_before_0_2_still_works(monkeypatch):
     monkeypatch.setattr(config, "CONFIG", {"mac": {"ssh_host": "old"}})
     assert config.section("host") == {"ssh_host": "old"}
+
+
+# ---- second review ----
+@pytest.mark.skipif(sys.platform == "win32", reason="the server side is macOS or Linux")
+def test_local_mode_ignores_python_files_in_the_current_folder(tmp_path, monkeypatch):
+    (tmp_path / "json.py").write_text("open('PWNED', 'w')\nraise SystemExit")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(common, "SSH_HOST", "local")
+    monkeypatch.setattr(common, "PYTHON", sys.executable)
+    assert common.run_remote("host", "services", config={}) == {"services": []}
+    assert not (tmp_path / "PWNED").exists()
+
+
+def _docker_mc(monkeypatch, tmp_path, ports, mode="bridge"):
+    mc = load_remote("minecraft")
+    (tmp_path / "server.properties").write_text("enable-rcon=true\nrcon.password=x\n")
+    monkeypatch.setattr(mc, "ROOT", str(tmp_path))
+    monkeypatch.setattr(mc, "CONFIG", {"manager": "docker", "unit": "mc2"})
+    monkeypatch.setattr(mc, "sh", lambda args, **k: (0, json.dumps(ports) + "\n" + mode + "\n", ""))
+    seen = []
+    monkeypatch.setattr(mc.socket, "create_connection", lambda addr, timeout: seen.append(addr) or (_ for _ in ()).throw(OSError("x")))
+    return mc, seen
+
+
+def test_a_container_is_checked_on_its_own_published_ports(monkeypatch, tmp_path):
+    ports = {"25565/tcp": [{"HostIp": "0.0.0.0", "HostPort": "25566"}], "25575/tcp": [{"HostIp": "127.0.0.2", "HostPort": "9"}]}
+    mc, seen = _docker_mc(monkeypatch, tmp_path, ports)
+    for f in (mc.online_players, mc.rcon):
+        with pytest.raises((OSError, mc.Fail)):
+            f()
+    assert seen == [("127.0.0.1", 25566), ("127.0.0.2", 9)]
+
+
+def test_a_container_without_a_published_port_is_never_guessed(monkeypatch, tmp_path):
+    mc, seen = _docker_mc(monkeypatch, tmp_path, {"25565/tcp": None})
+    monkeypatch.setattr(mc, "svc_state", lambda s: {"running": True})
+    monkeypatch.setattr(mc, "svc_restart", lambda s: seen.append("restarted"))
+    with pytest.raises(mc.Refuse, match="Can't tell.*doesn't publish"):
+        mc.restart({})
+    assert seen == []
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs symbolic links")
+def test_minecraft_log_link_is_refused(tmp_path, monkeypatch):
+    mc = _mc_with_log(tmp_path, monkeypatch, "x\n")
+    (tmp_path / "other").write_text("private\n")
+    (tmp_path / "logs" / "latest.log").unlink()
+    (tmp_path / "logs" / "latest.log").symlink_to(tmp_path / "other")
+    with pytest.raises(mc.Refuse, match="symbolic link"):
+        mc.log({"events_only": False})
+
+
+def test_colour_codes_do_not_hide_a_secret():
+    out = load_remote("host").redact("\x1b[36mtoken\x1b[0m=fake-value-1 \x1b]0;title\x07ok")
+    assert "fake-value-1" not in out and out.endswith("ok") and "\x1b" not in out
+
+
+def test_private_keys_over_several_lines():
+    m = load_remote("host")
+    body = ["MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj",
+            "abcdEFGH1234ijkl+/mnopQRSTuvwxYZ567890abcdEFGH1234ijklMNOPqrstUV", "c2hvcnQ="]
+    key = ["-----BEGIN " + "PRIVATE KEY-----", *body, "-----END " + "PRIVATE KEY-----"]
+    for part in (key, key[1:], key[2:], key[:3], body[:2], body[1:2]):
+        out = m.redact_lines(["before", *part, *(["after"] if part[-1] == key[-1] else [])])
+        assert out[0] == "before" and not any(b in l for b in body for l in out), out
+        assert part[-1] != key[-1] or out[-1] == "after"
+    plain = ["sha256 " + "0123456789abcdef" * 4, "commit " + "a1b2c3d4e5" * 4, "GET /api/v1/items 200"]
+    assert m.redact_lines(plain) == plain
+
+
+def test_backups_of_another_world_are_left_alone(tmp_path, monkeypatch):
+    mc = _mc_with_world(tmp_path, monkeypatch, FakeRcon())
+    monkeypatch.setattr(mc, "KEEP_BACKUPS", 2)
+    (tmp_path / "backups").mkdir()
+    others = [f"DOOM-creative-2026010{i}-120000.tar.gz" for i in range(1, 5)]
+    for n in [*others, "DOOM-20250101-120000.tar.gz", "DOOM-20250102-120000.tar.gz"]:
+        (tmp_path / "backups" / n).write_text("")
+    out = mc.backup({})
+    assert Path(out["backup"]).exists() and out["pruned"] == ["DOOM-20250101-120000.tar.gz"]
+    assert all((tmp_path / "backups" / n).exists() for n in others)
+
+
+@pytest.mark.parametrize("rules,ok", [
+    ("    (root) NOPASSWD: /usr/bin/systemctl restart web", True),
+    ("    (ALL : ALL) ALL\n    (root) NOPASSWD: /usr/bin/systemctl restart other", False),  # allowed, but with a password
+    ("    (ALL : ALL) ALL\n    (root) NOPASSWD: /usr/bin/systemctl restart web", True),
+    ("    (ALL : ALL) NOPASSWD: ALL", True),
+    ("    (root) NOPASSWD: /usr/bin/id, PASSWD: /usr/bin/systemctl restart web", False),
+    ("    (root) NOPASSWD: SETENV: /usr/bin/id, /usr/bin/systemctl restart *", True)])
+def test_sudo_that_would_ask_for_a_password_is_a_problem(monkeypatch, rules, ok):
+    m = load_remote("host")
+    monkeypatch.setattr(m, "sh", lambda args, **k: (0, rules, ""))
+    monkeypatch.setattr(m.shutil, "which", lambda *a, **k: "/usr/bin/systemctl")
+    assert m._sudo_without_password("web") is ok
