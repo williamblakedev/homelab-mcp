@@ -1,97 +1,113 @@
-# Runs ON the remote Mac under /usr/bin/python3 (3.9, stdlib only).
-# Sent over `ssh <host> /usr/bin/python3 -` by homelab_mcp.common.run_remote; the caller
-# appends one line that calls dispatch() with a JSON literal, so no shell quoting is involved.
+# Runs ON the server (Python 3.9, stdlib only), after redact.py and services.py.
+# Sent on stdin by homelab_mcp.common.run_remote; the caller appends one line that calls dispatch() with a
+# JSON literal, so no shell quoting is involved.
 import json
 import os
 import re
 import shutil
-import subprocess
+import sys
 import time
 import urllib.request
 
 HOME = os.path.expanduser("~")
-UID = os.getuid() if hasattr(os, "getuid") else 0  # always set on the Mac; lets tests import this on Windows
 
 try:
     CONFIG  # prepended by homelab_mcp.common.run_remote: the [host] section of homelab.toml
 except NameError:
     CONFIG = {}
 
-# Every launchd job this tool may look at, with the logs it may read (paths relative to $HOME).
-SERVICES = {label: dict(spec.get("logs") or {}) for label, spec in (CONFIG.get("services") or {}).items()}
-# Restart is deliberately narrow: only jobs marked restartable in the config, and never while disabled.
-RESTARTABLE = {label for label, spec in (CONFIG.get("services") or {}).items() if spec.get("restartable")}
+SPECS = CONFIG.get("services") or {}
+# Every service this tool may look at, with the logs it may read: a path (relative ones start at $HOME), or
+# "@manager" for the systemd journal or a container's output.
+SERVICES = {label: dict(spec.get("logs") or {}) for label, spec in SPECS.items()}
+# Restart is deliberately narrow: only services marked restartable in the config, and never while disabled.
+RESTARTABLE = {label for label, spec in SPECS.items() if spec.get("restartable")}
 PING_URL = CONFIG.get("ping_url") or ""
 BACKUP = CONFIG.get("backup") or {}
 
 
-class Fail(Exception):
-    pass
-
-
-def sh(args, timeout=20):
-    p = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
-    return p.returncode, p.stdout, p.stderr
-
-
-def disabled_jobs():
-    _, out, _ = sh(["launchctl", "print-disabled", "gui/%d" % UID])
-    return {m.group(1) for m in re.finditer(r'"([^"]+)" => (?:disabled|true)', out)}
-
-
-def job_state(label, disabled):
-    code, out, _ = sh(["launchctl", "list", label])
-    if code != 0:
-        state = "not loaded"
-        pid = last_exit = None
-    else:
-        pid = re.search(r'"PID" = (\d+);', out)
-        last = re.search(r'"LastExitStatus" = (-?\d+);', out)
-        pid = int(pid.group(1)) if pid else None
-        last_exit = int(last.group(1)) if last else None
-        state = "running" if pid else "loaded, not running"
-    return {"label": label, "state": state, "pid": pid, "last_exit_status": last_exit,
-            "disabled": label in disabled, "restartable": label in RESTARTABLE,
-            "logs": sorted(SERVICES.get(label, {}))}
+def job_state(label, spec=None):
+    st = svc_state(svc(label, spec or SPECS.get(label) or {}))
+    st.pop("running")
+    return dict({"label": label}, **st, restartable=label in RESTARTABLE, logs=sorted(SERVICES.get(label, {})))
 
 
 def services(_):
-    dis = disabled_jobs()
-    return {"services": [job_state(l, dis) for l in SERVICES]}
+    out = []
+    for label in SERVICES:
+        try:
+            out.append(job_state(label))
+        except Fail as exc:  # one broken entry shouldn't hide the others
+            out.append({"label": label, "state": "unknown", "error": str(exc)})
+    return {"services": out}
 
 
 def health(_):
+    du = shutil.disk_usage("/")
+    out = _health_mac() if sys.platform == "darwin" else _health_linux()
+    out["load_average"] = [round(x, 2) for x in os.getloadavg()]
+    out["disk_root"] = {"free_gib": round(du.free / 2**30, 1), "total_gib": round(du.total / 2**30, 1)}
+    return out
+
+
+def _health_linux():
+    with open("/proc/meminfo") as f:
+        kib = {k: int(v.split()[0]) for k, v in (line.split(":", 1) for line in f)}
+    gib = lambda k: round(kib.get(k, 0) / 2**20, 2)
+    with open("/proc/uptime") as f:
+        up = float(f.read().split()[0])
+    top = []
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            with open("/proc/%s/statm" % pid) as f:
+                rss = int(f.read().split()[1]) * os.sysconf("SC_PAGE_SIZE")
+            with open("/proc/%s/comm" % pid) as f:
+                top.append({"pid": int(pid), "rss_mib": round(rss / 2**20), "command": f.read().strip()})
+        except OSError:  # it exited meanwhile
+            pass
+    return {
+        "memory": {"total_gib": gib("MemTotal"), "free_percent": round(100 * kib["MemAvailable"] / kib["MemTotal"]),
+                   "available_gib": gib("MemAvailable"), "swap_total_gib": gib("SwapTotal"),
+                   "swap_free_gib": gib("SwapFree")},
+        "uptime_hours": round(up / 3600, 1),
+        "top_memory_processes": sorted(top, key=lambda p: -p["rss_mib"])[:8],
+    }
+
+
+def _health_mac():
     _, vm, _ = sh(["vm_stat"])
     page = int(re.search(r"page size of (\d+) bytes", vm).group(1))
     pages = {k.strip().strip('"'): int(v) for k, v in re.findall(r"^([^:]+):\s+(\d+)\.", vm, re.M)}
-    gib = lambda n: round(n * page / 2**30, 2)
-    total = int(sh(["sysctl", "-n", "hw.memsize"])[1]) / 2**30
+    gib = lambda k: round(pages.get(k, 0) * page / 2**30, 2)
     _, mp, _ = sh(["memory_pressure"], timeout=30)
     free_pct = re.search(r"free percentage: (\d+)%", mp)
-    _, swap, _ = sh(["sysctl", "-n", "vm.swapusage"])
-    _, load, _ = sh(["sysctl", "-n", "vm.loadavg"])
-    _, boot, _ = sh(["sysctl", "-n", "kern.boottime"])
-    boot_s = int(re.search(r"sec = (\d+)", boot).group(1))
-    du = shutil.disk_usage("/")
-    _, ps, _ = sh(["ps", "-axm", "-o", "pid=,rss=,comm="])
+    boot = int(re.search(r"sec = (\d+)", sh(["sysctl", "-n", "kern.boottime"])[1]).group(1))
     top = []
-    for line in ps.splitlines()[:8]:
+    for line in sh(["ps", "-axm", "-o", "pid=,rss=,comm="])[1].splitlines()[:8]:
         pid, rss, comm = line.split(None, 2)
         top.append({"pid": int(pid), "rss_mib": round(int(rss) / 1024), "command": os.path.basename(comm)})
     return {
-        "memory": {"total_gib": round(total, 1), "free_percent": int(free_pct.group(1)) if free_pct else None,
-                   "active_gib": gib(pages.get("Pages active", 0)), "wired_gib": gib(pages.get("Pages wired down", 0)),
-                   "compressed_gib": gib(pages.get("Pages occupied by compressor", 0)),
-                   "free_gib": gib(pages.get("Pages free", 0)), "swap": swap.strip()},
-        "load_average": load.strip().strip("{} ").split(),
-        "uptime_hours": round((time.time() - boot_s) / 3600, 1),
-        "disk_root": {"free_gib": round(du.free / 2**30, 1), "total_gib": round(du.total / 2**30, 1)},
+        "memory": {"total_gib": round(int(sh(["sysctl", "-n", "hw.memsize"])[1]) / 2**30, 1),
+                   "free_percent": int(free_pct.group(1)) if free_pct else None,
+                   "active_gib": gib("Pages active"), "wired_gib": gib("Pages wired down"),
+                   "compressed_gib": gib("Pages occupied by compressor"), "free_gib": gib("Pages free"),
+                   "swap": sh(["sysctl", "-n", "vm.swapusage"])[1].strip()},
+        "uptime_hours": round((time.time() - boot) / 3600, 1),
         "top_memory_processes": top,
     }
 
 
+def open_log(path):
+    # A service that can write to its log folder could swap the log for a link to some other file.
+    if os.path.islink(path):
+        raise Fail("%s is a symbolic link; list the real path in the config instead." % path)
+    if not os.path.isfile(path):
+        raise Fail("%s does not exist." % path)
+    return os.fdopen(os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)), "rb")
+
+
 def tail_file(path, lines):
-    with open(path, "rb") as f:
+    with open_log(path) as f:
         f.seek(0, 2)
         size = f.tell()
         block, data = 65536, b""
@@ -114,30 +130,28 @@ def tail_log(a):
     if which not in logs:
         raise Fail("%s logs: %s" % (label, ", ".join(sorted(logs))))
     lines = max(1, min(int(a.get("lines", 100)), 500))
-    path = os.path.join(HOME, logs[which])
-    if not os.path.exists(path):
-        raise Fail("%s does not exist." % path)
+    if logs[which] == "@manager":
+        raw, about = svc_log(svc(label, SPECS[label]), lines), {"source": "journal or container output"}
+    else:
+        path = os.path.join(HOME, logs[which])  # an absolute path stays as it is
+        raw, st = tail_file(path, lines), os.stat(path)
+        about = {"path": path, "size_kib": st.st_size // 1024,
+                 "modified": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(st.st_mtime))}
     # Redact BEFORE filtering, or `contains` could be used to guess a secret one character at a time.
-    out = [redact(l) for l in tail_file(path, lines)]
+    out = [redact(l) for l in raw]
     grep = a.get("contains")
     if grep:
         out = [l for l in out if grep.lower() in l.lower()]
-    st = os.stat(path)
-    return {"path": path, "modified": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(st.st_mtime)),
-            "size_kib": st.st_size // 1024, "lines": out}
+    return dict(about, lines=out)
 
 
 def restart(a):
     label = a.get("service")
     if label not in RESTARTABLE:
         raise Fail("%s is not restartable from this tool. Allowed: %s" % (label, ", ".join(sorted(RESTARTABLE))))
-    if label in disabled_jobs():
-        raise Fail("%s is disabled in launchd; enable it deliberately first." % label)
-    code, out, err = sh(["launchctl", "kickstart", "-k", "gui/%d/%s" % (UID, label)], timeout=60)
-    if code != 0:
-        raise Fail("kickstart failed (%d): %s" % (code, (err or out).strip()))
+    svc_restart(svc(label, SPECS[label]))
     time.sleep(3)
-    return {"restarted": label, "now": job_state(label, disabled_jobs())}
+    return {"restarted": label, "now": job_state(label)}
 
 
 def health_check(_):
@@ -151,14 +165,18 @@ def health_check(_):
 
 
 def backup_status(_):
-    if not BACKUP.get("label") or not BACKUP.get("log"):
-        raise Fail("No [host.backup] label/log configured.")
-    dis = disabled_jobs()
+    label = BACKUP.get("service") or BACKUP.get("label")  # `label` was the name before 0.2
+    if not label or not BACKUP.get("log"):
+        raise Fail("No [host.backup] service/log configured.")
+    out = {"job": job_state(label), "schedule": BACKUP.get("schedule"), "log_modified": None, "log_tail": []}
+    if BACKUP["log"] == "@manager":
+        out["log_tail"] = [redact(l) for l in svc_log(svc(label, SPECS.get(label) or {}), 25)]
+        return out
     path = os.path.join(HOME, BACKUP["log"])
-    tail = tail_file(path, 25) if os.path.exists(path) else []
-    mtime = time.strftime("%Y-%m-%d %H:%M", time.localtime(os.stat(path).st_mtime)) if tail else None
-    return {"job": job_state(BACKUP["label"], dis), "schedule": BACKUP.get("schedule"),
-            "log_modified": mtime, "log_tail": [redact(l) for l in tail]}
+    if os.path.exists(path):
+        out["log_tail"] = [redact(l) for l in tail_file(path, 25)]
+        out["log_modified"] = time.strftime("%Y-%m-%d %H:%M", time.localtime(os.stat(path).st_mtime))
+    return out
 
 
 ACTIONS = {"services": services, "health": health, "tail_log": tail_log, "restart": restart,

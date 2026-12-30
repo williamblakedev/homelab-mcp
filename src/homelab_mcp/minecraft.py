@@ -1,4 +1,4 @@
-"""minecraft: admin for a Fabric/vanilla Minecraft server on the remote Mac (RCON runs on the Mac itself)."""
+"""minecraft: admin for a Fabric/vanilla Minecraft server (RCON runs on the server itself)."""
 from __future__ import annotations
 
 from mcp.server import MCPServer
@@ -19,7 +19,8 @@ mcp = MCPServer(
 
 def _mc(action: str, args: dict | None = None, timeout: int = 60) -> dict:
     return run_remote("minecraft", action, args, timeout=timeout,
-                      config={k: MC.get(k) for k in ("root", "launchd_label", "public_address", "keep_backups")})
+                      config={k: MC.get(k) for k in ("root", "manager", "unit", "user", "launchd_label",
+                                               "public_address", "keep_backups")})
 
 
 @mcp.tool(annotations=READ)

@@ -23,7 +23,8 @@ def load_remote(name):
     spec = importlib.util.spec_from_file_location(f"remote_{name}", REMOTE / f"{name}.py")
     mod = importlib.util.module_from_spec(spec)
     mod.CONFIG = json.loads(json.dumps(cfg))
-    exec((REMOTE / "redact.py").read_text(encoding="utf-8"), mod.__dict__)  # run_remote sends it first
+    for first in ("redact", "services"):  # run_remote sends these ahead of every helper
+        exec((REMOTE / f"{first}.py").read_text(encoding="utf-8"), mod.__dict__)
     spec.loader.exec_module(mod)
     return mod
 
@@ -374,7 +375,7 @@ def test_minecraft_log_drops_a_line_cut_in_half(tmp_path, monkeypatch):
     assert "TAILOFKEY" not in "\n".join(mc.log({"events_only": False})["lines"])
 
 
-def _mc_restart(monkeypatch, online, pid=123, loaded=True):
+def _mc_restart(monkeypatch, online, running=True):
     mc = load_remote("minecraft")
     ran = []
 
@@ -386,13 +387,10 @@ def _mc_restart(monkeypatch, online, pid=123, loaded=True):
         return online, ["alex"] * online, {"players": {"online": online}}
 
     monkeypatch.setattr(mc, "online_players", check)
-    monkeypatch.setattr(mc, "launchd_state", lambda: {"loaded": loaded, "pid": pid})
+    monkeypatch.setattr(mc, "svc_state", lambda svc: {"running": running})
+    monkeypatch.setattr(mc, "svc_restart", lambda svc: ran.append(svc["unit"]))
     monkeypatch.setattr(mc, "run_cmds", lambda *c: (_ for _ in ()).throw(TimeoutError("rcon hung")))
     monkeypatch.setattr(mc.time, "sleep", lambda s: None)
-    monkeypatch.setattr(mc.os, "getuid", lambda: 501, raising=False)
-    # Replace the module's own reference, not subprocess.run itself, so nothing real can be restarted
-    monkeypatch.setattr(mc, "subprocess", type("S", (), {"run": staticmethod(
-        lambda cmd, **kw: ran.append(cmd) or subprocess.CompletedProcess(cmd, 0, "", ""))}))
     return mc, ran
 
 
@@ -412,7 +410,7 @@ def test_restart_override_works_on_a_hung_server(monkeypatch):
 
 
 def test_restart_starts_a_stopped_server(monkeypatch):
-    mc, ran = _mc_restart(monkeypatch, ConnectionRefusedError("refused"), pid=None)
+    mc, ran = _mc_restart(monkeypatch, ConnectionRefusedError("refused"), running=False)
     assert mc.restart({})["players_kicked"] == 0 and len(ran) == 1
 
 
@@ -425,8 +423,8 @@ def test_restart_with_players_or_nobody(monkeypatch):
     assert mc.restart({})["players_kicked"] == 0 and len(ran) == 1
 
 
-def test_restart_refuses_when_launchd_does_not_know_the_job(monkeypatch):
-    mc, ran = _mc_restart(monkeypatch, TimeoutError("timed out"), pid=None, loaded=False)
+def test_restart_refuses_when_the_manager_does_not_know_the_server(monkeypatch):
+    mc, ran = _mc_restart(monkeypatch, TimeoutError("timed out"), running=None)
     with pytest.raises(mc.Fail, match="Can't tell"):
         mc.restart({})
     assert ran == []

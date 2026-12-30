@@ -1,29 +1,44 @@
-# Copy to homelab.toml (gitignored) and fill in your own values, or point HOMELAB_MCP_CONFIG at a file.
-# Every [section].notes string is appended to that server's MCP instructions, so the model gets
-# site-specific context ("the HDD has a history of dropping out") without it living in the code.
+# Copy to ~/.config/homelab-mcp/homelab.toml, or point HOMELAB_MCP_CONFIG at your own file.
+# `notes` in each section is added to that server's instructions, so the model gets context about your setup
+# ("the backup disk is slow") without it living in code.
 
 [host]
-ssh_host = "homeserver"          # an ~/.ssh/config alias with key auth; the remote side needs only /usr/bin/python3
+ssh_host = "homeserver"          # an ~/.ssh/config alias with key login, or "local" if this is the server
+# python = "/usr/bin/python3"    # Python 3.9 or newer on the server
 notes = ""
-ping_url = "http://127.0.0.1:8888/ping"   # optional health endpoint polled by health_check, from the host itself
+# ping_url = "http://127.0.0.1:8080/health"   # optional; health_check fetches it from the server itself
 
-# launchd jobs the tools may inspect. `logs` maps a short name to a path under the remote $HOME.
-# Only jobs with restartable = true can be restarted, and never while disabled in launchd.
-[host.services."com.example.assistant"]
-logs = { stderr = "assistant/stderr.log", stdout = "assistant/stdout.log" }
+# The services the tools may look at. Anything not listed here can't be read or restarted.
+#   manager      "launchd", "systemd" or "docker" (default: launchd on macOS, systemd on Linux)
+#   unit         the launchd label, systemd unit or container name (default: the name in the heading)
+#   user         true for a `systemctl --user` unit
+#   logs         short names for log files (relative paths start at $HOME), or "@manager" for the systemd
+#                journal or the container's output
+#   restartable  true to allow restart_service (default: false)
+
+[host.services.nginx]
+manager = "systemd"
+unit = "nginx.service"
+logs = { journal = "@manager", errors = "/var/log/nginx/error.log" }
 restartable = true
 
-[host.services."com.example.backup"]
-logs = { log = "Library/Logs/backup.log" }
+[host.services.jellyfin]
+manager = "docker"
+logs = { output = "@manager" }
 
-[host.backup]
-label = "com.example.backup"
-log = "Library/Logs/backup.log"
-schedule = "daily 03:30"
+# [host.services."com.example.sync"]
+# manager = "launchd"
+# logs = { log = "Library/Logs/sync.log" }
 
-[minecraft]
-root = "~/minecraft"             # server dir on the remote host (server.properties, whitelist.json, world)
-launchd_label = "com.example.minecraft"
-public_address = ""              # shown by server_status, e.g. your tunnel hostname
-keep_backups = 10
-notes = ""
+# [host.backup]                  # optional, for backup_status
+# service = "restic"             # a name from the list above, or a unit name
+# log = "@manager"               # or a file
+# schedule = "daily 03:30"
+
+# [minecraft]                    # only for the Minecraft server
+# root = "~/minecraft"           # folder with server.properties; for a container, the mounted data folder
+# manager = "docker"
+# unit = "minecraft"
+# public_address = ""            # shown by server_status
+# keep_backups = 10
+# notes = ""

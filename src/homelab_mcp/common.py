@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -11,7 +12,10 @@ from mcp.types import ToolAnnotations
 from .config import section
 
 REMOTE_DIR = Path(__file__).parent / "remote"
-SSH_HOST = section("host").get("ssh_host", "")
+SSH_HOST = section("host").get("ssh_host", "")  # "local": the server is this machine, no SSH
+PYTHON = section("host").get("python") or "/usr/bin/python3"
+if not re.fullmatch(r"/[A-Za-z0-9._/-]+", PYTHON):  # ssh hands it to the remote shell
+    raise SystemExit("[host].python must be an absolute path without spaces, such as /usr/bin/python3")
 
 READ = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
 WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False)
@@ -22,20 +26,21 @@ def run_remote(script: str, action: str, args: dict | None = None, timeout: int 
                config: dict | None = None) -> dict:
     """Send remote/<script>.py to the host on stdin and call dispatch() there.
 
-    The remote command line is constant (`/usr/bin/python3 -`); arguments travel inside the script
+    The remote command line is constant (`<python> -`); arguments travel inside the script
     as a JSON string literal, so nothing the model passes is ever interpreted by a shell. `config` (the site's
     allowlists and paths, from homelab.toml) is prepended the same way as CONFIG.
     """
     if not SSH_HOST:
         raise ToolError("Set [host].ssh_host in homelab.toml (see homelab.example.toml).")
     source = f"CONFIG = __import__('json').loads({json.dumps(config or {}, default=str)!r})\n"
-    for name in ("redact", script):  # redact.py first: the helpers call its redact()
+    for name in ("redact", "services", script):  # the helper uses what the first two define
         source += (REMOTE_DIR / f"{name}.py").read_text(encoding="utf-8") + "\n"
     request = json.dumps({"action": action, "args": args or {}})
     source += f"\nimport json as _j\nprint(_j.dumps(dispatch(_j.loads({request!r}))))\n"
     try:
         proc = subprocess.run(
-            ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", SSH_HOST, "/usr/bin/python3", "-"],
+            [PYTHON, "-"] if SSH_HOST == "local"
+            else ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "--", SSH_HOST, PYTHON, "-"],
             input=source, capture_output=True, text=True, encoding="utf-8", timeout=timeout,
         )
     except subprocess.TimeoutExpired:

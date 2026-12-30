@@ -1,6 +1,6 @@
-# Runs ON the remote Mac under /usr/bin/python3 (3.9, stdlib only); see host.py for how it is sent.
+# Runs ON the server (Python 3.9, stdlib only), after redact.py and services.py; see host.py for how it is sent.
 # RCON talks to 127.0.0.1 with the password read from server.properties here, so the password never
-# leaves the Mac and nothing extra is exposed to the network by this tool.
+# leaves the server and nothing extra is exposed to the network by this tool.
 import datetime
 import glob
 import json
@@ -8,7 +8,6 @@ import os
 import re
 import socket
 import struct
-import subprocess
 import tarfile
 import time
 
@@ -18,15 +17,18 @@ except NameError:
     CONFIG = {}
 
 ROOT = os.path.expanduser(CONFIG.get("root") or "~/minecraft")
-LABEL = CONFIG.get("launchd_label") or "com.example.minecraft"
 BACKUPS = os.path.join(ROOT, "backups")
 KEEP_BACKUPS = int(CONFIG.get("keep_backups") or 10)
 NAME = re.compile(r"^[A-Za-z0-9_]{3,16}$")
 PUBLIC_ADDRESS = CONFIG.get("public_address") or None
 
 
-class Fail(Exception):
-    pass
+def job():
+    unit = CONFIG.get("unit") or CONFIG.get("launchd_label")  # its name before 0.2
+    if not unit:
+        raise Fail("Set [minecraft].unit in homelab.toml to the server's launchd job, systemd unit or container.")
+    return svc("minecraft", {"unit": unit, "user": CONFIG.get("user"),
+                             "manager": CONFIG.get("manager") or ("launchd" if CONFIG.get("launchd_label") else None)})
 
 
 def props():
@@ -130,12 +132,6 @@ def run_cmds(*cmds):
 
 
 # ---- actions ----
-def launchd_state():
-    p = subprocess.run(["launchctl", "list", LABEL], capture_output=True, text=True)
-    pid = re.search(r'"PID" = (\d+);', p.stdout)
-    return {"loaded": p.returncode == 0, "pid": int(pid.group(1)) if pid else None}
-
-
 def online_players():
     p = props()
     st = ping(int(p.get("server-port", "25565")))
@@ -145,7 +141,11 @@ def online_players():
 
 def status(_):
     p = props()
-    out = {"address": PUBLIC_ADDRESS, "process": launchd_state(), "rcon_enabled": p.get("enable-rcon") == "true",
+    try:
+        process = svc_state(job())
+    except Fail as exc:
+        process = {"error": str(exc)}
+    out = {"address": PUBLIC_ADDRESS, "process": process, "rcon_enabled": p.get("enable-rcon") == "true",
            "whitelist_enforced": p.get("white-list") == "true", "level": p.get("level-name")}
     try:
         n, names, st = online_players()
@@ -240,15 +240,15 @@ def list_backups(_):
 
 
 def restart(a):
+    job()  # a missing setting should fail before anyone is warned
     try:
         n, names, st = online_players()
         if type((st.get("players") or {}).get("online")) is not int:
             raise Fail("the server didn't report a player count")
     except (OSError, Fail, ValueError) as exc:
         # A stopped server has nobody on it. A running one that doesn't answer may be lagging with players on,
-        # and a job launchd doesn't know may be running some other way.
-        job = launchd_state()
-        n, names = (0 if job["loaded"] and not job["pid"] else None), []
+        # and a server its manager doesn't know may be running some other way.
+        n, names = (0 if svc_state(job())["running"] is False else None), []
         if n is None and not a.get("even_if_players_online"):
             raise Fail("Can't tell whether anyone is online (%s: %s). Refusing to restart; pass "
                        "even_if_players_online to override." % (type(exc).__name__, exc))
@@ -261,11 +261,7 @@ def restart(a):
             time.sleep(10)
         except (OSError, Fail):  # a hung server can't pass on the warning
             pass
-    uid = os.getuid()
-    p = subprocess.run(["launchctl", "kickstart", "-k", "gui/%d/%s" % (uid, LABEL)], capture_output=True, text=True,
-                       timeout=90)
-    if p.returncode:
-        raise Fail("kickstart failed: %s" % (p.stderr or p.stdout).strip())
+    svc_restart(job())
     return {"restarted": True, "players_kicked": n, "note": "Startup takes about a minute; check status."}
 
 

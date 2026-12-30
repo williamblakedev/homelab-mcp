@@ -37,13 +37,13 @@ def _remote(action: str, args: dict | None = None, timeout: int = 60) -> dict:
 
 @mcp.tool(annotations=READ)
 def list_services() -> dict:
-    """State of every known launchd job: running/PID, last exit status, disabled flag, and which logs it has."""
+    """State of every configured service (launchd job, systemd unit or container), and which logs it has."""
     return _remote("services")
 
 
 @mcp.tool(annotations=READ)
 def host_health() -> dict:
-    """Memory (incl. pressure, compressed, swap), load average, uptime, root disk free, and top memory users."""
+    """Memory and swap, load average, uptime, root disk free, and top memory users."""
     return _remote("health")
 
 
@@ -66,7 +66,7 @@ if _restartable:
 
     @mcp.tool(annotations=DISRUPTIVE)
     def restart_service(service: Restartable) -> dict:
-        """Restart a launchd job with `launchctl kickstart -k`. Whatever the job was doing is interrupted."""
+        """Restart a service. Whatever it was doing is interrupted."""
         return _remote("restart", {"service": service}, timeout=90)
 
 
@@ -78,7 +78,7 @@ def health_check() -> dict:
 
 @mcp.tool(annotations=READ)
 def backup_status() -> dict:
-    """The nightly backup job: launchd state, schedule and the tail of its log."""
+    """The backup job: state, schedule and the tail of its log."""
     return _remote("backup_status")
 
 

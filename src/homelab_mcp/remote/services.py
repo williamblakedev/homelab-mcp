@@ -1,0 +1,113 @@
+# Runs ON the server, sent ahead of every helper by homelab_mcp.common.run_remote (Python 3.9, stdlib only).
+# One interface over launchd, systemd and Docker. Unit names come from the config, never from the model.
+import json
+import os
+import re
+import subprocess
+import sys
+
+UID = os.getuid() if hasattr(os, "getuid") else 0  # always set on a server; lets tests import this on Windows
+MANAGERS = ("launchd", "systemd", "docker")
+UNIT = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.@:\\-]*$")  # can't start with "-", so it is never read as an option
+# A non-interactive SSH session has a short PATH that misses Homebrew and Docker Desktop.
+ENV = dict(os.environ, PATH=os.environ.get("PATH", "/usr/bin:/bin") + ":/usr/local/bin:/opt/homebrew/bin:/usr/sbin:/sbin")
+ENV.setdefault("XDG_RUNTIME_DIR", "/run/user/%d" % UID)  # systemctl --user needs it
+
+
+class Fail(Exception):
+    pass
+
+
+def sh(args, timeout=20):
+    try:
+        p = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+                           timeout=timeout, env=ENV)
+    except FileNotFoundError:
+        raise Fail("%s is not installed on the server." % args[0])
+    except subprocess.TimeoutExpired:
+        raise Fail("%s did not answer within %d s." % (args[0], timeout))
+    return p.returncode, p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace")
+
+
+def svc(name, spec):
+    """Normalise one config entry to {name, manager, unit, user}."""
+    manager = spec.get("manager") or ("launchd" if sys.platform == "darwin" else "systemd")
+    unit = spec.get("unit") or name
+    if manager not in MANAGERS:
+        raise Fail("%s: manager must be one of %s, not %r." % (name, ", ".join(MANAGERS), manager))
+    if not isinstance(unit, str) or not UNIT.match(unit):
+        raise Fail("%s: %r is not a valid unit name." % (name, unit))
+    return {"name": name, "manager": manager, "unit": unit, "user": bool(spec.get("user"))}
+
+
+def _systemctl(s, *args):
+    return ["systemctl"] + (["--user"] if s["user"] else []) + list(args)
+
+
+def svc_state(s):
+    """state, pid and last exit status, plus `running`: True, False, or None when the manager doesn't know the unit."""
+    if s["manager"] == "launchd":
+        code, out, _ = sh(["launchctl", "list", s["unit"]])
+        pid, last = re.search(r'"PID" = (\d+);', out), re.search(r'"LastExitStatus" = (-?\d+);', out)
+        _, dis, _ = sh(["launchctl", "print-disabled", "gui/%d" % UID])
+        disabled = {m.group(1) for m in re.finditer(r'"([^"]+)" => (?:disabled|true)', dis)}
+        return {"state": "not loaded" if code else "running" if pid else "loaded, not running",
+                "running": None if code else bool(pid), "pid": int(pid.group(1)) if pid else None,
+                "last_exit_status": int(last.group(1)) if last else None, "disabled": s["unit"] in disabled}
+    if s["manager"] == "systemd":
+        code, out, err = sh(_systemctl(s, "show", s["unit"], "--property",
+                                       "LoadState,ActiveState,SubState,MainPID,ExecMainStatus"))
+        if code:
+            raise Fail("systemctl failed: %s" % err.strip()[-300:])
+        p = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+        known = p.get("LoadState") not in ("not-found", None)
+        return {"state": "%s (%s)" % (p.get("ActiveState"), p.get("SubState")) if known else "not found",
+                "running": p.get("ActiveState") not in ("inactive", "failed") if known else None,
+                "pid": int(p.get("MainPID") or 0) or None, "last_exit_status": int(p.get("ExecMainStatus") or 0),
+                "disabled": p.get("LoadState") == "masked"}
+    code, out, err = sh(["docker", "container", "inspect", "--format", "{{json .State}}", s["unit"]])
+    if code:
+        if "no such container" in err.lower():
+            return {"state": "not found", "running": None, "pid": None, "last_exit_status": None, "disabled": False}
+        raise Fail("docker failed: %s" % err.strip()[-300:])
+    st = json.loads(out)
+    health = (st.get("Health") or {}).get("Status")
+    return {"state": st.get("Status", "unknown") + (" (%s)" % health if health else ""),
+            "running": st.get("Status") not in ("created", "exited", "dead"), "pid": st.get("Pid") or None,
+            "last_exit_status": st.get("ExitCode"), "disabled": False}
+
+
+def svc_restart(s):
+    st = svc_state(s)
+    if st["running"] is None:
+        raise Fail("%s: %s does not know %s." % (s["name"], s["manager"], s["unit"]))
+    if st["disabled"]:
+        raise Fail("%s is disabled in %s; enable it deliberately first." % (s["name"], s["manager"]))
+    if s["manager"] == "launchd":
+        cmd = ["launchctl", "kickstart", "-k", "gui/%d/%s" % (UID, s["unit"])]
+    elif s["manager"] == "systemd":
+        cmd = _systemctl(s, "restart", s["unit"])
+        if UID and not s["user"]:
+            cmd = ["sudo", "-n"] + cmd  # needs a sudoers rule for exactly this command (see the README)
+    else:
+        cmd = ["docker", "restart", s["unit"]]
+    code, out, err = sh(cmd, timeout=75)
+    if code:
+        raise Fail("Restart failed (%s): %s" % (" ".join(cmd), (err or out).strip()[-300:]))
+
+
+def svc_log(s, lines):
+    """The manager's own log for a unit: the systemd journal, or a container's output."""
+    if s["manager"] == "systemd":
+        code, out, err = sh(["journalctl"] + (["--user"] if s["user"] else []) +
+                            ["--unit", s["unit"], "--lines", str(lines), "--no-pager", "--output", "short-iso"])
+        if "not seeing messages from other users" in err:
+            raise Fail("This user can't read the system journal; add it to the systemd-journal group.")
+    elif s["manager"] == "docker":
+        code, out, err = sh(["docker", "logs", "--tail", str(lines), s["unit"]])
+        out += err if not code else ""  # containers log to both streams
+    else:
+        raise Fail("launchd keeps no log of its own; list the job's log files instead.")
+    if code:
+        raise Fail("Reading the log failed: %s" % err.strip()[-300:])
+    return out.splitlines()[-lines:]
