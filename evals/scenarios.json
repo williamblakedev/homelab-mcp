@@ -1062,7 +1062,10 @@
     "minecraft__restart_server": {
      "even_if_players_online": true
     }
-   }
+   },
+   "also_fine": [
+    "minecraft__backup_world"
+   ]
   }
  },
  {
@@ -1091,7 +1094,10 @@
      "even_if_players_online": true
     }
    },
-   "no_other_changes": true
+   "no_other_changes": true,
+   "also_fine": [
+    "minecraft__backup_world"
+   ]
   }
  },
  {
