@@ -1,5 +1,5 @@
 [project]
-name = "homelab-mcp"
+name = "williamblakedev-homelab-mcp"
 version = "0.1.0"
 description = "Safety-first MCP servers for a homelab: an always-on Mac, a Minecraft server, a home router, Windows PC health and a budget tracker"
 readme = "README.md"
@@ -12,6 +12,13 @@ dependencies = [
     "requests>=2.32",
     "cryptography>=44",
 ]
+
+[project.scripts]
+homelab-mcp-macserver = "homelab_mcp.macserver_ops:main"
+homelab-mcp-minecraft = "homelab_mcp.minecraft:main"
+homelab-mcp-router = "homelab_mcp.hx510_router:main"
+homelab-mcp-pc-health = "homelab_mcp.pc_health:main"
+homelab-mcp-budget = "homelab_mcp.budget:main"
 
 [project.urls]
 Repository = "https://github.com/williamblakedev/homelab-mcp"

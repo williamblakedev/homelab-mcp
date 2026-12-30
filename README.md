@@ -61,7 +61,10 @@ uv run --group eval python evals/agent_eval.py --model claude-opus-5-5    # need
 
 ## Setup
 
-1. Clone the repo and run `uv sync` (Python 3.12+). It isn't on PyPI: the `homelab-mcp` package there is a different project.
+1. Clone the repo and run `uv sync` (Python 3.12+). The PyPI package is `williamblakedev-homelab-mcp`
+   (`homelab-mcp` there is a different project). It installs five commands: `homelab-mcp-macserver`,
+   `-minecraft`, `-router`, `-pc-health` and `-budget`. An installed copy has no repo root, so point
+   `HOMELAB_MCP_CONFIG` at your `homelab.toml`.
 2. Copy `homelab.example.toml` to `homelab.toml` (gitignored) and fill in your hosts, launchd jobs, disks and paths.
    Each section's `notes` is appended to that server's instructions, so site-specific context ("this HDD has
    dropped off the bus before") reaches the model without living in code. Set `HOMELAB_MCP_CONFIG` to keep the
