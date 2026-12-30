@@ -316,6 +316,7 @@ def test_redaction_keeps_the_rest_of_the_line():
     ('[host.services."com.example.a"]\nlogs = { log = "a.log" }\n', {"tail_log"}, {"restart_service"}),
     ('[host.services."com.example.a"]\nrestartable = false\n', set(), {"tail_log", "restart_service"}),
     ("[host]\n", set(), {"tail_log", "restart_service"}),
+    ('[host.services."com.example.a"]\nrestartable = "no"\n', set(), {"tail_log", "restart_service"}),
 ])
 def test_empty_allowlist_removes_the_tool(tmp_path, toml, present, absent):
     cfg = tmp_path / "homelab.toml"

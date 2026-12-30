@@ -1,9 +1,10 @@
-# Copy to ~/.config/homelab-mcp/homelab.toml, or point HOMELAB_MCP_CONFIG at your own file.
+# homelab-mcp config. `homelab-mcp init` copies this to ~/.config/homelab-mcp/homelab.toml.
+# After a change, run `homelab-mcp doctor` and restart your MCP client.
 # `notes` in each section is added to that server's instructions, so the model gets context about your setup
 # ("the backup disk is slow") without it living in code.
 
 [host]
-ssh_host = "homeserver"          # an ~/.ssh/config alias with key login, or "local" if this is the server
+ssh_host = ""                    # an ~/.ssh/config alias with key login, or "local" if this is the server
 # agent = true                   # the allowlist lives on the server: see "Lock down the SSH key" in the README
 # python = "/usr/bin/python3"    # Python 3.9 or newer on the server
 notes = ""
@@ -17,15 +18,15 @@ notes = ""
 #                journal or the container's output
 #   restartable  true to allow restart_service (default: false)
 
-[host.services.nginx]
-manager = "systemd"
-unit = "nginx.service"
-logs = { journal = "@manager", errors = "/var/log/nginx/error.log" }
-restartable = true
+# [host.services.nginx]
+# manager = "systemd"
+# unit = "nginx.service"
+# logs = { journal = "@manager", errors = "/var/log/nginx/error.log" }
+# restartable = true
 
-[host.services.jellyfin]
-manager = "docker"
-logs = { output = "@manager" }
+# [host.services.jellyfin]
+# manager = "docker"
+# logs = { output = "@manager" }
 
 # [host.services."com.example.sync"]
 # manager = "launchd"

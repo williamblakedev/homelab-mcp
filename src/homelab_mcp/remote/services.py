@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 
@@ -109,6 +110,17 @@ def svc_restart(s):
     code, out, err = sh(cmd, timeout=75)
     if code:
         raise Fail("Restart failed (%s): %s" % (" ".join(cmd), (err or out).strip()[-300:]))
+
+
+def svc_restart_problem(s):
+    """Why a restart would fail, without doing one. None if it should work."""
+    if s["manager"] == "systemd" and UID and not s["user"]:
+        code, _, _ = sh(["sudo", "-n", "-l", "systemctl", "restart", s["unit"]])
+        if code:
+            return ("sudo won't allow it. Run `sudo visudo -f /etc/sudoers.d/homelab-mcp` on the server and add: "
+                    "%s ALL=(root) NOPASSWD: %s restart %s" % (
+                        os.environ.get("USER") or "youruser", shutil.which("systemctl", path=ENV["PATH"]), s["unit"]))
+    return None
 
 
 def svc_log(s, lines):

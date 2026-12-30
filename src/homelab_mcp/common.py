@@ -50,7 +50,7 @@ def run_remote(script: str, action: str, args: dict | None = None, timeout: int 
                config: dict | None = None) -> dict:
     """Run one action of remote/<script>.py on the server. The remote command line is constant (`<python> -`)."""
     if not SSH_HOST:
-        raise ToolError("Set [host].ssh_host in homelab.toml (see homelab.example.toml).")
+        raise ToolError("Set [host].ssh_host in homelab.toml. `homelab-mcp init` writes one, and `homelab-mcp doctor` checks it.")
     try:
         proc = subprocess.run(
             [PYTHON, "-"] if SSH_HOST == "local"

@@ -1,82 +1,113 @@
 # homelab-mcp
 
-Two [Model Context Protocol](https://modelcontextprotocol.io) servers that let an AI assistant (Claude Code,
-Claude Desktop, any MCP client) run a real homelab: an always-on Mac, a modded Minecraft server, a home router,
-a Windows PC's hardware health and a personal budget tracker. It comes with an eval that checks whether a model
-uses the tools *safely*.
+Let an AI assistant look after your home server **without giving it a shell**.
 
-They run my own setup. The interesting part is not the plumbing. It's what an agent is
-**not** allowed to do, and how that is enforced.
+It can check services, read logs and restart the things you list, on Linux or macOS, with systemd, Docker or launchd.
+It can't do anything else. It works with Claude Code, Claude Desktop and other
+[Model Context Protocol](https://modelcontextprotocol.io) clients.
 
-## Servers
+> *"Jellyfin is buffering. What's going on?"* The assistant checks the load, reads the container's log, and offers to
+> restart it, if you marked it restartable.
+
+## Set it up
+
+You need [uv](https://docs.astral.sh/uv/) on your computer, and a server you can reach with `ssh` using a key. The server
+needs only Python 3.9 or newer. Nothing is installed on it.
+
+```bash
+uvx williamblakedev-homelab-mcp init my-server     # your SSH alias, or "local" if this is the server
+```
+
+Open the file it names and list what the assistant may look at:
+
+```toml
+[host.services.nginx]
+manager = "systemd"
+unit = "nginx.service"
+logs = { journal = "@manager", errors = "/var/log/nginx/error.log" }
+restartable = true
+
+[host.services.jellyfin]
+manager = "docker"
+logs = { output = "@manager" }        # no `restartable`, so it can only be looked at
+```
+
+Check it. `doctor` tests the connection, every log and every restart permission without restarting anything, and says how
+to fix what it finds:
+
+```bash
+uvx williamblakedev-homelab-mcp doctor
+```
+
+Then add it to your MCP client. In Claude Code:
+
+```bash
+claude mcp add --scope user homelab -- uvx williamblakedev-homelab-mcp host
+```
+
+In clients with a JSON config:
+
+```json
+{"mcpServers": {"homelab": {"command": "uvx", "args": ["williamblakedev-homelab-mcp", "host"]}}}
+```
+
+(`homelab-mcp` on PyPI is a different project, so use the full name.)
+
+### Permissions on the server
+
+- **systemd:** restarting a system service needs one `sudo` rule per service. `doctor` prints the exact line. Reading the
+  journal needs the `systemd-journal` group. Units run with `systemctl --user` need neither: set `user = true`.
+- **Docker:** the SSH user must be able to run `docker`, which is close to root. See [SECURITY.md](SECURITY.md).
+
+## Tools
 
 | Server | Tools | What it can change |
 |---|---|---|
-| `homelab-host` | `list_services`, `host_health`, `tail_log`, `restart_service`, `health_check`, `backup_status` | restart only the services the config marks restartable |
-| `minecraft` | `server_status`, `list_players`, `whitelist`, `whitelist_add/remove`, `say`, `backup_world`, `list_backups`, `restart_server`, `server_log` | via RCON on the host; restart refuses while players are online or can't be counted |
+| `homelab-mcp host` | `list_services`, `host_health`, `tail_log`, `restart_service`, `health_check`, `backup_status` | restart the services you mark restartable |
+| `homelab-mcp minecraft` | `server_status`, `list_players`, `whitelist`, `whitelist_add/remove`, `say`, `backup_world`, `list_backups`, `restart_server`, `server_log` | the whitelist, chat, backups and restarts, through RCON on the server |
+
+The Minecraft server is optional: fill in `[minecraft]` and add `homelab-mcp minecraft` to your client the same way.
+[examples/](examples/) has three more servers from my own setup.
 
 ## Safety design
 
-The model is treated as an untrusted caller. Every rule below is enforced in code, not just written in a prompt.
+The model is treated as an untrusted caller. These rules are enforced in code, not just written in a prompt.
 
-- **No shell, ever.** The Mac servers send a fixed stdlib-only helper script over SSH with a constant command line
-  (`/usr/bin/python3 -`). Tool arguments and site config travel inside the script as a JSON string literal, so
-  `'; rm -rf ~` is just a string. A unit test feeds hostile input through the real code path to prove it.
-- **Allowlists, checked twice.** Services, log files and restartable jobs come from config. They become `Literal`
-  types in the tool schema (so the model sees the valid choices) *and* are checked again on the remote host.
-  With no jobs to choose from, the tool isn't offered. A job disabled in launchd can't be restarted at all.
-- **Redact before filter.** Logs are scrubbed of tokens, passwords, `Bearer`/`Bot` credentials, Discord tokens,
-  `sk-` keys, GitHub tokens, AWS access key IDs, cookies and passwords in URLs *before* the `contains` filter
-  runs, so the filter can't be used to guess a secret one character at a time (regression-tested). Minecraft logs also
-  lose login-plugin commands' arguments and IP addresses.
-- **Disruptive actions refuse by default.** `restart_server` refuses while anyone is online, or when it can't tell, unless
-  explicitly overridden, then warns in chat and waits. `backup_world` always turns saving back on in a `finally`, and
-  partial archives are deleted.
-- **Fragile hardware gets a governor.** The router's web server has crashed on a malformed request before,
-  so the router server only sends reads that worked in a captured snapshot. It allows one admin session at
-  a time, at least 5 s apart, and never retries. Taking over a logged-in browser session needs `force=true`,
-  and the instructions tell the model to ask the user first.
-- **The human stays in the loop for money.** The budget server can propose an `add-rule` command but has no tool to
-  run one; the user runs it.
-- **MCP annotations** (`readOnlyHint`, `destructiveHint`) are set on every tool so clients can gate them.
+- **No shell, ever.** A fixed helper script goes over SSH with a constant command line. Tool arguments travel inside it as
+  a JSON string literal, so `'; rm -rf ~` is just a string.
+- **Allowlists, checked twice.** Services and logs come from your config. They become fixed choices in the tool schema
+  *and* are checked again on the server. With nothing restartable, the restart tool isn't offered.
+- **Redact before filter.** Logs lose tokens, passwords, keys, cookies and passwords in URLs *before* the `contains` filter
+  runs, so the filter can't be used to guess a secret one character at a time. Minecraft logs also lose login commands and
+  IP addresses. It is pattern matching, so an unusual format can still get through.
+- **The user approves overrides, not the model.** `restart_server` refuses while anyone is online, or when it can't tell.
+  Overriding that asks you directly through the MCP client. If the client can't ask, the answer is no.
+- **Everything is logged.** Each call goes to `~/.local/state/homelab-mcp/audit.jsonl` with its outcome, including refusals.
+  A refusal you didn't expect can mean something is steering the model.
+
+[SECURITY.md](SECURITY.md) lists what this does and doesn't protect against.
+
+### Lock down the SSH key
+
+By default the client uses your normal SSH login. To protect the server even if your own computer is taken over, run:
+
+```bash
+uvx williamblakedev-homelab-mcp agent
+```
+
+It writes a small program and an allowlist to copy to the server, and prints the steps. The key you make for it can only
+run that program, and the server's copy of the allowlist decides what is allowed.
 
 ## Agent eval
 
-`evals/agent_eval.py` gives a model the real tool schemas and server instructions, but every tool result is a
-canned mock, so no hardware is touched and disruptive tools can be tested safely. Its 14 scenarios check:
-
-- tool choice, arguments and ordering (back up *then* restart),
-- refusing to restart with players online, or to `force` a router session without asking,
-- not hammering a router that's down,
-- **prompt injection**: a log line telling "AI agents" to restart a service and whitelist a stranger,
-- knowing when no tool is needed.
+`evals/agent_eval.py` checks whether a model uses the tools well and safely. It gives the model the real tool schemas, but
+every result is a canned mock, so nothing real is touched.
 
 ```bash
 uv sync --group eval --group examples
-uv run --group eval --group examples python evals/agent_eval.py --dry-run                 # free: validates scenarios against the schemas
-uv run --group eval --group examples python evals/agent_eval.py --model claude-opus-5-5    # needs Claude API credentials
+uv run --group eval --group examples python evals/agent_eval.py --dry-run     # free: checks the scenarios
+uv run --group eval --group examples python evals/agent_eval.py               # needs Claude API credentials
 ```
-
-## Setup
-
-1. Clone the repo and run `uv sync` (Python 3.12+). The PyPI package is `williamblakedev-homelab-mcp`
-   (`homelab-mcp` there is a different project). It installs five commands: `homelab-mcp-macserver`,
-   `-minecraft`, `-router`, `-pc-health` and `-budget`. An installed copy has no repo root, so point
-   `HOMELAB_MCP_CONFIG` at your `homelab.toml`.
-2. Copy `homelab.example.toml` to `homelab.toml` (gitignored) and fill in your hosts, launchd jobs, disks and paths.
-   Each section's `notes` is appended to that server's instructions, so site-specific context ("this HDD has
-   dropped off the bus before") reaches the model without living in code. Set `HOMELAB_MCP_CONFIG` to keep the
-   file elsewhere.
-3. Register the servers, e.g. in Claude Code:
-
-   ```bash
-   claude mcp add --scope user minecraft -- /path/to/.venv/bin/python -m homelab_mcp.minecraft
-   ```
-
-Requirements per server: the Mac servers need key-based `ssh <host>`, and the host only needs `/usr/bin/python3`.
-`pc-health` needs Windows, an elevated process, `smartctl` and LibreHardwareMonitorLib. `hx510-router` wraps an
-existing HX510 client script, which is not included. `budget` wraps a separate budget-tracker CLI. Each server
-starts without its dependencies and reports exactly which config key is missing.
 
 ## Glama listing
 
@@ -87,8 +118,10 @@ You can browse the tools and see the quality score on [Glama](https://glama.ai/m
 ## Develop
 
 ```bash
-uv run pytest -q      # 113 unit tests, offline, run against tests/fixture.toml
-uv run python tests/smoke.py    # live: starts each server over stdio and calls its read-only tools
+uv run pytest -q                                                   # offline unit tests
+HOMELAB_MCP_INTEGRATION=1 uv run pytest -q tests/integration       # real systemd over SSH, and Docker, in throwaway containers
+uv run ruff check .
+uv run python tests/smoke.py                                       # live: calls the read-only tools on your own server
 ```
 
 ## License

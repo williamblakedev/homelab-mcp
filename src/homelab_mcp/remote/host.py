@@ -21,7 +21,7 @@ SPECS = CONFIG.get("services") or {}
 # "@manager" for the systemd journal or a container's output.
 SERVICES = {label: dict(spec.get("logs") or {}) for label, spec in SPECS.items()}
 # Restart is deliberately narrow: only services marked restartable in the config, and never while disabled.
-RESTARTABLE = {label for label, spec in SPECS.items() if spec.get("restartable")}
+RESTARTABLE = {label for label, spec in SPECS.items() if spec.get("restartable") is True}  # not "no" or 1
 PING_URL = CONFIG.get("ping_url") or ""
 BACKUP = CONFIG.get("backup") or {}
 
@@ -179,7 +179,33 @@ def backup_status(_):
     return out
 
 
-ACTIONS = {"services": services, "health": health, "tail_log": tail_log, "restart": restart,
+def check(_):
+    """For `homelab-mcp doctor`: can each service be found, each log read, and each allowed restart done?"""
+    out = []
+    for label, spec in SPECS.items():
+        found, issues = None, []
+        try:
+            s = svc(label, spec)
+            st = svc_state(s)
+            found = st["state"]
+            if st["running"] is None:
+                issues.append("%s does not know %s" % (s["manager"], s["unit"]))
+            elif label in RESTARTABLE:
+                why = "it is disabled in %s" % s["manager"] if st["disabled"] else svc_restart_problem(s)
+                if why:
+                    issues.append("restart: " + why)
+        except Fail as exc:
+            issues.append(str(exc))
+        for name in SERVICES[label]:
+            try:
+                tail_log({"service": label, "log": name, "lines": 1})
+            except (Fail, OSError) as exc:
+                issues.append("log %s: %s" % (name, exc))
+        out.append({"label": label, "state": found, "problems": issues})
+    return {"python": "%d.%d" % sys.version_info[:2], "system": sys.platform, "services": out}
+
+
+ACTIONS = {"check": check, "services": services, "health": health, "tail_log": tail_log, "restart": restart,
            "health_check": health_check, "backup_status": backup_status}
 
 

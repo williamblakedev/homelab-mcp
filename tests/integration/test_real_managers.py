@@ -111,7 +111,7 @@ def box(tmp_path_factory):
         cfg.write_text(SYSTEMD)
         for _ in range(40):
             if subprocess.run([str(tmp / "bin/ssh"), "testbox", "systemctl --user is-active demo-user; systemctl is-active demo-web"],
-                              capture_output=True, text=True).stdout.split() [-1:] == ["active"]:
+                              capture_output=True, text=True).stdout.split()[-1:] == ["active"]:
                 break
             time.sleep(0.5)
         else:
@@ -149,6 +149,15 @@ def test_systemd_restarts(box):
     assert r[5][0]                                                 # not restartable: rejected by the schema
     after = {s["label"]: s["pid"] for s in json.loads(call(box["cfg"], ("list_services", {}), path=box["path"])[0][1])["services"]}
     assert after["db"] == pid["db"]
+
+
+def test_doctor_finds_the_real_problems(box):
+    p = subprocess.run([sys.executable, "-m", "homelab_mcp.cli", "doctor"], capture_output=True, text=True,
+                       env={**os.environ, "HOMELAB_MCP_CONFIG": str(box["cfg"]), "PATH": box["path"]})
+    out = p.stdout
+    assert p.returncode == 1 and "ok    connect to testbox (linux" in out and "ok    personal" in out
+    assert "FAIL  db" in out and "NOPASSWD: /usr/bin/systemctl restart demo-db.service" in out
+    assert "FAIL  web" in out and "link.log is a symbolic link" in out and "FAIL  missing" in out and "FAIL  masked" in out
 
 
 def test_key_locked_to_the_agent(box):

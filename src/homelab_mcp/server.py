@@ -32,6 +32,16 @@ def audit_path() -> Path | None:
     return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "homelab-mcp" / "audit.jsonl"
 
 
+def audit_writable() -> bool:
+    path = audit_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a"):
+            return True
+    except OSError:
+        return False
+
+
 def _write(entry: dict) -> None:
     path = audit_path()
     if path is None:

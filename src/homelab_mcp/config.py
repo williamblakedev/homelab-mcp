@@ -1,8 +1,8 @@
 """Site configuration: everything specific to one homelab lives in a TOML file, not in the code.
 
-Lookup order: $HOMELAB_MCP_CONFIG, then homelab.toml at the repo root (gitignored). Start from
-homelab.example.toml. With no file, every server still starts; tools that need a missing value say which
-key to set.
+Lookup order: $HOMELAB_MCP_CONFIG, homelab.toml in a clone of the repo, then ~/.config/homelab-mcp/homelab.toml.
+`homelab-mcp init` writes a commented one. With no file, every server still starts; tools that need a missing
+value say which key to set.
 """
 from __future__ import annotations
 
@@ -11,19 +11,64 @@ import tomllib
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+_SERVICE = {"manager", "unit", "user", "logs", "restartable"}
+_KEYS = {
+    "host": {"ssh_host", "python", "agent", "notes", "ping_url", "services", "backup"},
+    "minecraft": {"root", "manager", "unit", "user", "launchd_label", "public_address", "keep_backups", "notes"},
+    "audit": {"path", "enabled"},
+}
 
 
-def _path() -> Path:
-    env = os.environ.get("HOMELAB_MCP_CONFIG")
-    return Path(env) if env else REPO_ROOT / "homelab.toml"
+def default_path() -> Path:
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "homelab-mcp" / "homelab.toml"
+
+
+def path() -> Path:
+    if env := os.environ.get("HOMELAB_MCP_CONFIG"):
+        return Path(env).expanduser()
+    in_repo = REPO_ROOT / "homelab.toml"
+    return in_repo if in_repo.exists() else default_path()
 
 
 def load() -> dict:
-    p = _path()
+    p = path()
     if not p.exists():
         return {}
-    with p.open("rb") as f:
-        return tomllib.load(f)
+    try:
+        with p.open("rb") as f:
+            return tomllib.load(f)
+    except tomllib.TOMLDecodeError as exc:
+        raise SystemExit(f"{p} is not valid TOML: {exc}") from None
+
+
+def problems(cfg: dict) -> list[str]:
+    """Mistakes that would otherwise be ignored without a word, such as a misspelt `restartable`."""
+    out = []
+
+    def check(where: str, table, allowed: set[str]) -> bool:
+        if not isinstance(table, dict):
+            out.append(f"[{where}] must be a table")
+            return False
+        out.extend(f"[{where}] has an unknown key: {k}" for k in sorted(set(table) - allowed))
+        return True
+
+    for name, allowed in _KEYS.items():
+        key = "mac" if name == "host" and "host" not in cfg and "mac" in cfg else name
+        if key not in cfg or not check(key, cfg[key], allowed) or name != "host":
+            continue
+        if "backup" in cfg[key]:
+            check(f"{key}.backup", cfg[key]["backup"], {"service", "label", "log", "schedule"})
+        services = cfg[key].get("services", {})
+        if not isinstance(services, dict):
+            out.append(f"[{key}.services] must be a table")
+            continue
+        for label, spec in services.items():
+            if check(f"{key}.services.{label}", spec, _SERVICE):
+                if not isinstance(spec.get("logs", {}), dict):
+                    out.append(f'[{key}.services.{label}] logs must look like {{ name = "path" }}')
+                if not isinstance(spec.get("restartable", False), bool):
+                    out.append(f"[{key}.services.{label}] restartable must be true or false")
+    return out
 
 
 CONFIG = load()

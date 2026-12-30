@@ -1,0 +1,28 @@
+# Changelog
+
+## 0.2.0 (unreleased)
+
+### Security
+- Minecraft logs were returned without redaction, despite the README. Secrets, login-plugin commands and IP addresses are
+  now removed.
+- `restart_server` treated a failed player check as "nobody online". It now refuses unless the server is known to be stopped.
+- Overriding the player check needs the user's own approval, asked through the MCP client.
+- Redaction no longer slows down sharply on very long lines.
+- Log files that are symbolic links are refused.
+- `restartable` must be exactly `true`; other values used to count as yes.
+
+### Added
+- systemd and Docker, as well as launchd. `"@manager"` reads the journal or a container's output.
+- `homelab-mcp init` and `homelab-mcp doctor`.
+- An audit log of every tool call, including refusals.
+- Agent mode: the allowlist and program live on the server, behind an SSH key that can do nothing else.
+- `ssh_host = "local"`, for running on the server itself.
+
+### Changed (breaking)
+- `macserver-ops` is now `homelab-host`, and `alfred_ping` is `health_check`. `[mac]` in the config still works as `[host]`.
+- One command, `homelab-mcp`, replaces the five `homelab-mcp-*` ones: use `homelab-mcp host` and `homelab-mcp minecraft`.
+- The router, PC health and budget servers moved to `examples/` and are no longer installed.
+
+## 0.1.0 (2026-12-30)
+
+First release on PyPI.
