@@ -398,37 +398,6 @@ wheels = [
 ]
 
 [[package]]
-name = "homelab-mcp"
-version = "0.1.0"
-source = { editable = "." }
-dependencies = [
-    { name = "cryptography" },
-    { name = "keyring" },
-    { name = "mcp" },
-    { name = "requests" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "pytest" },
-]
-eval = [
-    { name = "anthropic" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "cryptography", specifier = ">=44" },
-    { name = "keyring", specifier = ">=25" },
-    { name = "mcp", specifier = ">=2,<3" },
-    { name = "requests", specifier = ">=2.32" },
-]
-
-[package.metadata.requires-dev]
-dev = [{ name = "pytest", specifier = ">=8" }]
-eval = [{ name = "anthropic", specifier = ">=2.14.0" }]
-
-[[package]]
 name = "httpcore2"
 version = "2.18.4"
 source = { registry = "https://pypi.org/simple" }
@@ -1194,3 +1163,34 @@ sdist = { url = "https://files.pythonhosted.org/packages/2c/8f/89bff6f7703a2663a
 wheels = [
     { url = "https://files.pythonhosted.org/packages/0c/91/6f86d2781c752382f77f9b7f1dbbbaafd5172e9cc7b36a9804f99a0d9007/uvicorn-0.58.0-py3-none-any.whl", hash = "sha256:438461e63406d4d7688c70cfe5b83ac9bbb3dae0554e653fe4d154c64665603e", size = 89603, upload-time = "2026-12-16T10:15:26.102Z" },
 ]
+
+[[package]]
+name = "williamblakedev-homelab-mcp"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [
+    { name = "cryptography" },
+    { name = "keyring" },
+    { name = "mcp" },
+    { name = "requests" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+]
+eval = [
+    { name = "anthropic" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "cryptography", specifier = ">=44" },
+    { name = "keyring", specifier = ">=25" },
+    { name = "mcp", specifier = ">=2,<3" },
+    { name = "requests", specifier = ">=2.32" },
+]
+
+[package.metadata.requires-dev]
+dev = [{ name = "pytest", specifier = ">=8" }]
+eval = [{ name = "anthropic", specifier = ">=2.14.0" }]
