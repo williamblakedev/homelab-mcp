@@ -627,7 +627,7 @@ def test_health_check_accepts_any_answer(monkeypatch, status, sent, body):
 
 
 @pytest.mark.parametrize("piece", ["eyJ-", "eyJabcdef.", "xoxb-", "sk-", "ghp_", "AKIA", "cookie:", "cookie='", "://a:", "://", "password=",
-                                   "secret ",                                   " --password ", " -a-token", "authorization: ", "bearer ", "private_key",
+                                   "secret ", " --password ", " -a-token", "authorization: ", "bearer ", "private_key",
                                    "-----BEGIN ", "-----BEGIN PRIVATE KEY",
                                    "-----END ", "a.b-c_d", "Ab1+/", "\\", "1:", "::", "1.1.1.", " ", "\"", "\x1b[1"])
 def test_no_redaction_rule_is_quadratic(piece):
