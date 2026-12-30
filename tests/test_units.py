@@ -647,7 +647,7 @@ def test_no_redaction_rule_is_quadratic(piece):
 
 
 @pytest.mark.skipif(sys.platform == "win32" or not getattr(os, "getuid", int)(), reason="needs a normal POSIX user")
-@pytest.mark.parametrize("mode,group,hint", [(0o040, "adm", True), (0o000, "adm", False), (0o040, "wheel", False), (0o040, "root", False)])
+@pytest.mark.parametrize("mode,group,hint", [(0o040, "adm", True), (0o000, "adm", False), (0o040, "wheel", False), (0o040, "lxd", False)])
 def test_never_suggests_joining_an_admin_group(tmp_path, monkeypatch, mode, group, hint):
     import grp
     m = load_remote("host")
@@ -655,6 +655,15 @@ def test_never_suggests_joining_an_admin_group(tmp_path, monkeypatch, mode, grou
     p.write_text("")
     p.chmod(mode)
     monkeypatch.setattr(grp, "getgrgid", lambda gid: type("G", (), {"gr_name": group}))
+    monkeypatch.setattr(m.sys, "platform", "linux")
     with pytest.raises(m.Fail) as e:
         m.open_log(str(p))
     assert ("usermod -aG adm" in str(e.value) and "log out and back in" in str(e.value)) is hint and ("usermod" in str(e.value)) is hint
+
+
+@pytest.mark.parametrize("before", ["", "-", "session-", "sb-access-token-", "token_", "id_token_", "x", "\\n", "token=",
+                                    "Bearer ", "/", "sess:", "a.b."])
+def test_a_web_token_is_redacted_whatever_is_before_it(before):
+    head, body, sig = "eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiIxMjM0NTY3ODkwIn0", "dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U"
+    out = load_remote("minecraft").redact_lines([f"got {before}{head}.{body}.{sig} end"])[0]
+    assert head not in out and body not in out and sig not in out and out.startswith("got ") and out.endswith(" end")

@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 (unreleased)
+## 0.2.0 (2026-12-30)
 
 ### Security
 - Minecraft logs were returned without redaction, despite the README. Secrets, login-plugin commands and IP addresses are

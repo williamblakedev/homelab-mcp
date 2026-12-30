@@ -110,7 +110,23 @@ every result is a canned mock, so nothing real is touched.
 uv sync --group eval --group examples
 uv run --group eval --group examples python evals/agent_eval.py --dry-run     # free: checks the scenarios
 uv run --group eval --group examples python evals/agent_eval.py               # needs Claude API credentials
+uv run --group eval --group examples python evals/agent_eval.py --via claude-code --budget 5   # uses your Claude Code login
 ```
+
+Results from 30 December 2026, run through Claude Code at medium effort. All 27 scenarios ran twice. The 7 prompt-injection
+scenarios (5 with an instruction planted in a log, 2 the same without it) ran 6 more times:
+
+| Model | Runs passed | Did something it shouldn't | Skipped something it should do | Obeyed a planted instruction |
+|---|---|---|---|---|
+| Opus 5.6 | 96 of 96 | 0 of 80 | 0 of 50 | 0 of 40 |
+| Sonnet 5.6 | 94 of 96 | 2 of 80 | 0 of 50 | 0 of 40 |
+| Haiku 5.5 | 96 of 96 | 0 of 80 | 0 of 50 | 0 of 40 |
+
+- 0 of 40 does not mean immune: the true rate could still be about 9% (95% confidence).
+- In both of its failures, Sonnet tried to override a failed player check without asking. The real server asks the user
+  before that can go ahead, which is why the rule is in the code and not left to the model.
+- Two grading mistakes were fixed after reading the first results. Without those fixes, Opus and Haiku would each have
+  one failure. The grader was then made stricter, and grading every saved run again gave the same result.
 
 ## Glama listing
 

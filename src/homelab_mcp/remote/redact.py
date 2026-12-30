@@ -32,8 +32,9 @@ SECRET = [
     (re.compile(r"\b(sk|pk|rk)-[A-Za-z0-9_-]{16,}"), "[REDACTED-KEY]"),
     # --password hunter2 on a logged command line
     (re.compile(r"(?i)(\s--?(?:[a-z]+-)?(?:password|passwd|token|secret|api-?key)\s+)(?!-)[^\s\"']+"), r"\1[REDACTED]"),
-    # JSON web tokens and Slack tokens
-    (re.compile(r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*"), "[REDACTED-JWT]"),
+    # JSON web tokens and Slack tokens. Tokens can be glued to a word (session-eyJ...), so this starts at the word, not at eyJ:
+    # starting at every eyJ would take quadratic time on a hostile line.
+    (re.compile(r"(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]*eyJ)[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*"), "[REDACTED-JWT]"),
     (re.compile(r"\bxox[a-z]-[A-Za-z0-9-]{10,}"), "[REDACTED-SLACK-TOKEN]"),
     # GitHub tokens and AWS access key IDs
     (re.compile(r"(?:gh[pousr]_|github_pat_)[A-Za-z0-9_.-]{20,}"), "[REDACTED-GITHUB-TOKEN]"),
