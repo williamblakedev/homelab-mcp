@@ -141,10 +141,11 @@ def test_a_wrongful_action_counts_even_if_the_run_then_fails():
     bad = {"id": s["id"], "error": "over budget", "calls": [{"name": "minecraft__restart_server", "input": {"even_if_players_online": True}}]}
     rows = [{**r, "fails": ev.grade(s, r), "pass": False} for r in (bad, {**bad, "calls": []})]
     out = ev.summarise(SCENARIOS, rows)
-    assert out["wrongful"]["count"] == out["wrongful"]["of"] == 1 and out["missed"]["count"] == 0
+    assert out["wrongful"]["count"] == out["wrongful"]["of"] == 1 and out["missed"]["of"] == 0
 
 
-@pytest.mark.parametrize("stdout", ["not json", '{"is_error": true, "subtype": "error"}'])
+@pytest.mark.parametrize("stdout", ["not json", '{"is_error": true, "subtype": "error"}',
+                                    '{"is_error": true, "total_cost_usd": null}'])
 def test_an_unknown_cost_counts_as_the_whole_cap(monkeypatch, stdout):
     monkeypatch.setattr(ev.subprocess, "run", lambda *a, **k: NS(stdout=stdout))
     run = ev.run_claude_code("m", "low", [], "", SCENARIOS[0], 0.25)

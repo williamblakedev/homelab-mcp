@@ -195,11 +195,14 @@ def open_log(path):
     except PermissionError:
         import grp
         st = os.stat(path)
-        group = grp.getgrgid(st.st_gid).gr_name
+        try:
+            group = grp.getgrgid(st.st_gid).gr_name
+        except KeyError:  # common with container bind mounts
+            group = str(st.st_gid)
         # Only the usual log groups: joining another one (lxd, disk, wheel...) can amount to root. macOS has no usermod.
         if st.st_mode & 0o040 and group in ("adm", "syslog", "log", "logs") and sys.platform != "darwin":
             raise Fail("This user can't read %s. Run on the server: sudo usermod -aG %s %s%s" % (path, group, user(), RELOGIN))
-        raise Fail("This user can't read %s, (mode %s, group %s). Change its permissions, or leave it out."
+        raise Fail("This user can't read %s (mode %s, group %s). Change its permissions, or leave it out."
                    % (path, oct(st.st_mode & 0o777)[2:], group))
 
 

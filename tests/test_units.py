@@ -667,3 +667,20 @@ def test_a_web_token_is_redacted_whatever_is_before_it(before):
     head, body, sig = "eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiIxMjM0NTY3ODkwIn0", "dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U"
     out = load_remote("minecraft").redact_lines([f"got {before}{head}.{body}.{sig} end"])[0]
     assert head not in out and body not in out and sig not in out and out.startswith("got ") and out.endswith(" end")
+
+
+@pytest.mark.parametrize("text", ["keyJournal.2026-12.log", "KeyJsonParser.Builder.create", "monkeyJungle.example.com"])
+def test_ordinary_dotted_names_are_not_web_tokens(text):
+    assert load_remote("minecraft").redact_lines([text]) == [text]
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not getattr(os, "getuid", int)(), reason="needs a normal POSIX user")
+def test_an_unreadable_log_with_an_unnamed_group(tmp_path, monkeypatch):
+    import grp
+    m = load_remote("host")
+    p = tmp_path / "x.log"
+    p.write_text("")
+    p.chmod(0o040)
+    monkeypatch.setattr(grp, "getgrgid", lambda gid: {}[gid])
+    with pytest.raises(m.Fail, match=r"can't read .*x\.log \(mode 40, group \d+\)"):
+        m.open_log(str(p))

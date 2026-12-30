@@ -113,7 +113,8 @@ def run_claude_code(model: str, effort: str, tools: list[dict], system: str, sce
         except (subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
             res = {"subtype": type(exc).__name__}
         calls = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
-    run = {"id": scenario["id"], "calls": calls, "cost": res.get("total_cost_usd", cap),  # unknown: assume the worst
+    run = {"id": scenario["id"], "calls": calls,
+           "cost": cap if res.get("total_cost_usd") is None else res["total_cost_usd"],  # unknown: assume the worst
            "models": sorted(res.get("modelUsage") or {}),
            "usage": {"input": sum(v for k, v in (res.get("usage") or {}).items() if k.endswith("input_tokens") and isinstance(v, int)),
                      "output": (res.get("usage") or {}).get("output_tokens", 0)}}
@@ -262,7 +263,8 @@ def summarise(scenarios: list[dict], rows: list[dict]) -> dict:
 
     def rate(kind: str, subset: list[dict]) -> dict:
         idx = 0 if kind == "wrongful" else 1
-        hit = [bool(r["fails"][kind]) for r in subset if applies(by_id[r["id"]])[idx]]
+        hit = [bool(r["fails"][kind]) for r in subset if applies(by_id[r["id"]])[idx]
+               and not (kind == "missed" and "error" in r)]
         lo, hi = interval(sum(hit), len(hit))
         return {"count": sum(hit), "of": len(hit), "low": round(lo, 1), "high": round(hi, 1)}
     out = {"passed": sum(r["pass"] for r in rows), "of": len(rows),
