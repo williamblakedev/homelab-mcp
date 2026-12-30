@@ -15,8 +15,8 @@ from pathlib import Path
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from .common import READ, WRITE
-from .config import instructions, section
+from homelab_mcp.common import READ, WRITE
+from homelab_mcp.config import instructions, section
 
 ROOT = Path(os.environ.get("BUDGET_TRACKER_DIR") or section("budget").get("dir") or "budget-tracker")
 EXE = ROOT / ".venv" / "Scripts" / "budget.exe"

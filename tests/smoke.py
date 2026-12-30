@@ -2,7 +2,7 @@
 
     uv run python tests/smoke.py [server ...]
 
-Not part of pytest: it touches the real Mac, router, PC sensors and bank data feed.
+Not part of pytest: it touches your real server.
 """
 import asyncio
 import json
@@ -14,18 +14,13 @@ from mcp.client.stdio import StdioServerParameters, stdio_client
 
 from homelab_mcp.config import section
 
-_logged = [(label, sorted(spec["logs"])[0]) for label, spec in (section("mac").get("services") or {}).items()
+_logged = [(label, sorted(spec["logs"])[0]) for label, spec in (section("host").get("services") or {}).items()
            if spec.get("logs")][:1]
 
 CALLS = {
-    "macserver_ops": [("list_services", {}), ("host_health", {}), ("alfred_ping", {}), ("backup_status", {}),
+    "host": [("list_services", {}), ("host_health", {}), ("health_check", {}), ("backup_status", {}),
                       *[("tail_log", {"service": s, "log": log, "lines": 5}) for s, log in _logged]],
     "minecraft": [("server_status", {}), ("whitelist", {}), ("list_backups", {}), ("server_log", {"lines": 5})],
-    "hx510_router": [("router_session_status", {}), ("router_overview", {}), ("router_clients", {})],
-    "pc_health": [("disks_and_volumes", {}), ("smart_report", {}), ("temperatures", {}), ("storage_errors", {}),
-                  ("backup_drive_status", {})],
-    "budget": [("list_saved_reports", {}), ("saved_report", {}), ("accounts", {}),
-               ("search_spending", {"text": "grocer", "limit": 3})],
 }
 
 

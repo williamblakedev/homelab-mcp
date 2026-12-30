@@ -1,0 +1,30 @@
+# Extra sections for the servers in examples/. Add the ones you use to your homelab.toml.
+
+[router]
+client_path = ""                 # path to your hx510.py client (not included in this repo)
+host = "http://192.168.0.1"
+notes = ""
+
+[pc]
+smartctl = 'C:\Program Files\smartmontools\bin\smartctl.exe'
+baseline_date = "2026-01-01"
+backup_drive_serial = ""         # USB backup disk, matched by serial
+backup_dest = ""                 # folder on that disk that should exist
+notes = ""
+
+[pc.temp_limits]
+"CPU Package" = 90
+"GPU Hot Spot" = 95
+
+# One table per disk, keyed by serial. `zero` = SMART attribute IDs whose raw value must stay 0,
+# `baseline` = IDs whose raw value must not rise above the recorded value, `life_attr` = wear-level attribute.
+[pc.disks."SERIAL123"]
+role = "C: system SSD"
+zero = [5, 187, 196]
+baseline = { "174" = 99 }
+life_attr = 231
+life_baseline = 94
+
+[budget]
+dir = ''                         # budget-tracker checkout (its CLI is called with --json)
+notes = ""

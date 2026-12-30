@@ -1,0 +1,52 @@
+# homelab-mcp config. `homelab-mcp init` copies this to ~/.config/homelab-mcp/homelab.toml.
+# After a change, run `homelab-mcp doctor` and restart your MCP client.
+# `notes` in each section is added to that server's instructions, so the model gets context about your setup
+# ("the backup disk is slow") without it living in code.
+
+[host]
+ssh_host = ""                    # an ~/.ssh/config alias with key login, or "local" if this is the server
+# agent = true                   # the allowlist lives on the server: see "Lock down the SSH key" in the README
+# python = "/usr/bin/python3"    # Python 3.9 or newer on the server
+notes = ""
+# ping_url = "http://127.0.0.1:8080/health"   # optional; health_check fetches it from the server itself
+
+# The services the tools may look at. Anything not listed here can't be read or restarted.
+#   manager      "launchd", "systemd" or "docker" (default: launchd on macOS, systemd on Linux)
+#   unit         the launchd label, systemd unit or container name (default: the name in the heading)
+#   user         true for a `systemctl --user` unit
+#   logs         short names for log files (relative paths start at $HOME), or "@manager" for the systemd
+#                journal or the container's output
+#   restartable  true to allow restart_service (default: false)
+
+# [host.services.nginx]
+# manager = "systemd"
+# unit = "nginx.service"
+# logs = { journal = "@manager", errors = "/var/log/nginx/error.log" }
+# restartable = true
+
+# [host.services.jellyfin]
+# manager = "docker"
+# logs = { output = "@manager" }
+
+# [host.services."com.example.sync"]
+# manager = "launchd"
+# logs = { log = "Library/Logs/sync.log" }
+
+# [host.backup]                  # optional, for backup_status
+# service = "restic"             # a name from the list above, or a unit name
+# log = "@manager"               # or a file
+# schedule = "daily 03:30"
+
+# [minecraft]                    # only for the Minecraft server
+# root = "~/minecraft"           # folder with server.properties; for a container, the mounted data folder
+# manager = "docker"
+# unit = "minecraft"             # a container must publish its game and RCON ports: -p 127.0.0.1:25575:25575
+# port = 25566                   # only if the port on this machine isn't the one in server.properties, such as
+# rcon_port = 25576              #   a container started by a systemd unit; found by itself for manager = "docker"
+# public_address = ""            # shown by server_status
+# keep_backups = 10
+# notes = ""
+
+# [audit]                        # every tool call, allowed or refused, is logged on this computer
+# path = "~/.local/state/homelab-mcp/audit.jsonl"
+# enabled = true

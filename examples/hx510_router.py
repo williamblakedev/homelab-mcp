@@ -16,8 +16,8 @@ import requests
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from .common import READ
-from .config import instructions, section
+from homelab_mcp.common import READ
+from homelab_mcp.config import instructions, section
 
 ROUTER = section("router")
 CLIENT_PATH = os.environ.get("HX510_CLIENT") or ROUTER.get("client_path") or ""

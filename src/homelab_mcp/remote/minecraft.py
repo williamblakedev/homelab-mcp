@@ -1,6 +1,6 @@
-# Runs ON the remote Mac under /usr/bin/python3 (3.9, stdlib only); see mac_ops.py for how it is sent.
+# Runs ON the server (Python 3.9, stdlib only), after redact.py and services.py; see host.py for how it is sent.
 # RCON talks to 127.0.0.1 with the password read from server.properties here, so the password never
-# leaves the Mac and nothing extra is exposed to the network by this tool.
+# leaves the server and nothing extra is exposed to the network by this tool.
 import datetime
 import glob
 import json
@@ -8,7 +8,6 @@ import os
 import re
 import socket
 import struct
-import subprocess
 import tarfile
 import time
 
@@ -18,15 +17,18 @@ except NameError:
     CONFIG = {}
 
 ROOT = os.path.expanduser(CONFIG.get("root") or "~/minecraft")
-LABEL = CONFIG.get("launchd_label") or "com.example.minecraft"
 BACKUPS = os.path.join(ROOT, "backups")
-KEEP_BACKUPS = int(CONFIG.get("keep_backups") or 10)
+KEEP_BACKUPS = max(1, int(CONFIG.get("keep_backups") or 10))
 NAME = re.compile(r"^[A-Za-z0-9_]{3,16}$")
 PUBLIC_ADDRESS = CONFIG.get("public_address") or None
 
 
-class Fail(Exception):
-    pass
+def job():
+    unit = CONFIG.get("unit") or CONFIG.get("launchd_label")  # its name before 0.2
+    if not unit:
+        raise Fail("Set [minecraft].unit in homelab.toml to the server's launchd job, systemd unit or container.")
+    return svc("minecraft", {"unit": unit, "user": CONFIG.get("user"),
+                             "manager": CONFIG.get("manager") or ("launchd" if CONFIG.get("launchd_label") else None)})
 
 
 def props():
@@ -62,8 +64,17 @@ def _read_varint(sock):
         shift += 7
 
 
-def ping(port):
-    with socket.create_connection(("127.0.0.1", port), timeout=5) as s:
+def address(port, setting):
+    """Where this server's port really is. A container's own port number says nothing about the host's."""
+    if CONFIG.get(setting):
+        return "127.0.0.1", int(CONFIG[setting])
+    s = job()
+    return docker_port(s, port) if s["manager"] == "docker" else ("127.0.0.1", port)
+
+
+def ping(addr):
+    port = addr[1]
+    with socket.create_connection(addr, timeout=5) as s:
         host = b"127.0.0.1"
         hs = _varint(0) + _varint(0xFFFFFFFF) + _varint(len(host)) + host + struct.pack(">H", port) + _varint(1)
         s.sendall(_varint(len(hs)) + hs + _varint(1) + _varint(0))
@@ -81,8 +92,8 @@ def ping(port):
 
 # ---- RCON ----
 class Rcon:
-    def __init__(self, port, password):
-        self.s = socket.create_connection(("127.0.0.1", port), timeout=10)
+    def __init__(self, addr, password):
+        self.s = socket.create_connection(addr, timeout=10)
         self.rid = 0
         if self._send(3, password)[0] == -1:
             raise Fail("RCON login refused")
@@ -116,7 +127,7 @@ def rcon():
     if p.get("enable-rcon") != "true" or not p.get("rcon.password"):
         raise Fail("RCON is not enabled in server.properties, so this action is unavailable.")
     try:
-        return Rcon(int(p.get("rcon.port", "25575")), p["rcon.password"])
+        return Rcon(address(int(p.get("rcon.port", "25575")), "rcon_port"), p["rcon.password"])
     except OSError as exc:
         raise Fail("Server is not accepting RCON (%s). Is it running?" % exc)
 
@@ -130,28 +141,26 @@ def run_cmds(*cmds):
 
 
 # ---- actions ----
-def launchd_state():
-    p = subprocess.run(["launchctl", "list", LABEL], capture_output=True, text=True)
-    pid = re.search(r'"PID" = (\d+);', p.stdout)
-    return {"loaded": p.returncode == 0, "pid": int(pid.group(1)) if pid else None}
-
-
 def online_players():
     p = props()
-    st = ping(int(p.get("server-port", "25565")))
-    pl = st.get("players", {})
+    st = ping(address(int(p.get("server-port", "25565")), "port"))
+    pl = st.get("players") or {}  # some servers hide it
     return pl.get("online", 0), [x.get("name") for x in pl.get("sample") or []], st
 
 
 def status(_):
     p = props()
-    out = {"address": PUBLIC_ADDRESS, "process": launchd_state(), "rcon_enabled": p.get("enable-rcon") == "true",
+    try:
+        process = svc_state(job())
+    except Fail as exc:
+        process = {"error": str(exc)}
+    out = {"address": PUBLIC_ADDRESS, "process": process, "rcon_enabled": p.get("enable-rcon") == "true",
            "whitelist_enforced": p.get("white-list") == "true", "level": p.get("level-name")}
     try:
         n, names, st = online_players()
         desc = st.get("description")
         out.update({"accepting_connections": True, "version": st.get("version", {}).get("name"),
-                    "players_online": n, "players_max": st.get("players", {}).get("max"), "players": names,
+                    "players_online": n, "players_max": (st.get("players") or {}).get("max"), "players": names,
                     "motd": desc.get("text") if isinstance(desc, dict) else desc})
     except (OSError, Fail, ValueError) as exc:
         out.update({"accepting_connections": False, "error": "%s: %s" % (type(exc).__name__, exc)})
@@ -177,7 +186,7 @@ def whitelist_list(_):
 def _name(a):
     name = (a.get("name") or "").strip()
     if not NAME.match(name):
-        raise Fail("Not a valid Minecraft username: %r" % name)
+        raise Refuse("Not a valid Minecraft username: %r" % name)
     return name
 
 
@@ -226,9 +235,11 @@ def backup(_):
         finally:
             r.close()
     removed = []
-    for old in sorted(glob.glob(os.path.join(BACKUPS, "%s-*.tar.gz" % level)))[:-KEEP_BACKUPS]:
-        os.remove(old)
-        removed.append(os.path.basename(old))
+    # The whole name must match, or "world" would also prune the backups of "world-creative"
+    mine = sorted(f for f in os.listdir(BACKUPS) if re.match(re.escape(level) + r"-\d{8}-\d{6}\.tar\.gz$", f))
+    for old in mine[:-KEEP_BACKUPS]:
+        os.remove(os.path.join(BACKUPS, old))
+        removed.append(old)
     return {"backup": dest, "size_mib": round(os.path.getsize(dest) / 2**20, 1), "rcon": notes,
             "pruned": removed, "kept": KEEP_BACKUPS}
 
@@ -240,52 +251,72 @@ def list_backups(_):
 
 
 def restart(a):
+    job()  # a missing setting should fail before anyone is warned
     try:
-        n, names, _ = online_players()
-    except (OSError, Fail, ValueError):
-        n, names = 0, []
+        n, names, st = online_players()
+        if type((st.get("players") or {}).get("online")) is not int:
+            raise Fail("the server didn't report a player count")
+    except (OSError, Fail, ValueError) as exc:
+        # A stopped server has nobody on it. A running one that doesn't answer may be lagging with players on,
+        # and a server its manager doesn't know may be running some other way.
+        n, names = (0 if svc_state(job())["running"] is False else None), []
+        if n is None and not a.get("even_if_players_online"):
+            raise Refuse("Can't tell whether anyone is online (%s: %s). Refusing to restart; pass "
+                       "even_if_players_online to override." % (type(exc).__name__, exc))
     if n and not a.get("even_if_players_online"):
-        raise Fail("%d player(s) online (%s). Refusing to restart; pass even_if_players_online to override."
+        raise Refuse("%d player(s) online (%s). Refusing to restart; pass even_if_players_online to override."
                    % (n, ", ".join(filter(None, names)) or "names hidden"))
-    if n:
+    if n != 0:
         try:
             run_cmds("say Server restarting in 10 seconds")
             time.sleep(10)
-        except Fail:
+        except (OSError, Fail):  # a hung server can't pass on the warning
             pass
-    uid = os.getuid()
-    p = subprocess.run(["launchctl", "kickstart", "-k", "gui/%d/%s" % (uid, LABEL)], capture_output=True, text=True,
-                       timeout=90)
-    if p.returncode:
-        raise Fail("kickstart failed: %s" % (p.stderr or p.stdout).strip())
+    svc_restart(job())
     return {"restarted": True, "players_kicked": n, "note": "Startup takes about a minute; check status."}
 
 
-EVENT = re.compile(r"(joined the game|left the game|lost connection|<[^>]+>|\[Server\]|issued server command|"
+EVENT = re.compile(r"(joined the game|left the game|lost connection|<[^<>]{1,64}>|\[Server\]|issued server command|"
                    r"has made the advancement|was slain|died|ERROR|Exception|Can't keep up)")
 
 
 def log(a):
     lines = max(1, min(int(a.get("lines", 100)), 500))
-    with open(os.path.join(ROOT, "logs", "latest.log"), "rb") as f:
+    with open_log(os.path.join(ROOT, "logs", "latest.log")) as f:
         f.seek(0, 2)
         size = f.tell()
-        f.seek(max(0, size - 400000))
+        start = max(0, size - 400000)
+        f.seek(start)
         text = f.read().decode("utf-8", "replace").splitlines()
+    if start:
+        text = text[1:]  # probably cut in half, which could hide the "token=" that marks a secret
+    text = redact_lines(text)  # before the filter, which could drop the line that ends a key
     if a.get("events_only"):
         text = [l for l in text if EVENT.search(l)]
-    return {"lines": text[-lines:]}
+    return {"lines": [clean(l) for l in text[-lines:]]}
 
 
-ACTIONS = {"status": status, "players": players, "whitelist_list": whitelist_list, "whitelist_add": whitelist_add,
+def check(_):
+    """For `homelab-mcp doctor`: does everything the tools rely on really answer?"""
+    issues = []
+    for what, test in (("status", online_players), ("RCON", lambda: run_cmds("list"))):
+        try:
+            test()
+        except (OSError, Fail, ValueError) as exc:
+            issues.append("%s: %s" % (what, exc))
+    st = svc_state(job())
+    if st["running"] is None:
+        issues.insert(0, "the service manager doesn't know this unit")
+    why = svc_restart_problem(job())
+    if why:
+        issues.append("restart: " + why)
+    return {"state": st["state"], "problems": issues}
+
+
+ACTIONS = {"check": check, "status": status, "players": players, "whitelist_list": whitelist_list, "whitelist_add": whitelist_add,
            "whitelist_remove": whitelist_remove, "say": say, "backup": backup, "list_backups": list_backups,
            "restart": restart, "log": log}
 
 
 def dispatch(req):
-    try:
-        return {"ok": ACTIONS[req["action"]](req.get("args") or {})}
-    except Fail as exc:
-        return {"error": str(exc)}
-    except Exception as exc:
-        return {"error": "%s: %s" % (type(exc).__name__, exc)}
+    return run_action(ACTIONS, req)

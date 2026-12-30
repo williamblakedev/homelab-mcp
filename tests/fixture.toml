@@ -1,37 +1,15 @@
 # Config used by the unit tests (tests/conftest.py points HOMELAB_MCP_CONFIG here).
-[mac]
+[host]
 ssh_host = "testhost"
 ping_url = "http://127.0.0.1:8888/ping"
 
-[mac.services."com.example.assistant"]
+[host.services."com.example.assistant"]
 logs = { stderr = "agent/stderr.log" }
 restartable = true
 
-[mac.services."com.example.worker"]
+[host.services."com.example.worker"]
 logs = { log = "worker.log" }
 
 [minecraft]
 root = "~/minecraft"
 launchd_label = "com.example.minecraft"
-
-[router]
-client_path = ""
-
-[pc]
-baseline_date = "2026-01-01"
-backup_drive_serial = "USB0001"
-backup_dest = "backup-folder"
-
-[pc.disks."SSD0001"]
-role = "C: system SSD"
-zero = [5, 187, 196]
-baseline = { "174" = 99 }
-life_attr = 231
-life_baseline = 94
-
-[pc.disks."HDD0001"]
-role = "F: data HDD"
-zero = [5, 10, 196, 197, 198, 199]
-
-[budget]
-dir = "budget-tracker"
