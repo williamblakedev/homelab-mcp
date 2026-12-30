@@ -41,7 +41,7 @@ def test_every_commented_example_is_valid():
     ("[host.services.web]\nrestartble = true\n", "restartble"), ("[host]\nssh_hots = 'x'\n", "ssh_hots"),
     ("[host.services.web]\nlogs = 'x.log'\n", "logs must"), ("[host.services.web]\nrestartable = 'no'\n", "true or false"),
     ("[host.services]\nweb = 1\n", "must be a table"), ("[host]\nservices = 1\n", "must be a table"),
-    ('[host.services.mc]\nunit = "mc.service"\nrestartable = true\n[minecraft]\nunit = "mc"\n', "without checking for players"),
+    ('[host.services.mc]\nunit = "mc.service"\nrestartable = true\n[minecraft]\nunit = "mc"\n', "is ignored here"),
     ("[audit]\nenable = false\n", "enable"), ("[mac]\nfoo = 1\n", "foo")])
 def test_config_mistakes_are_named(toml, expect):
     assert any(expect in p for p in config.problems(tomllib.loads(toml)))

@@ -57,7 +57,8 @@ In clients with a JSON config:
 
 - **systemd:** restarting a system service needs one `sudo` rule per service. `doctor` prints the exact line. Reading the
   journal needs the `systemd-journal` group. Units run with `systemctl --user` need neither: set `user = true`.
-- **Docker:** the SSH user must be able to run `docker`, which is close to root. See [SECURITY.md](SECURITY.md).
+- **Log files:** many need a group. On Debian and Ubuntu, most of `/var/log` belongs to `adm`. `doctor` names the group.
+- **Docker:** the SSH user must be able to run `docker`, which is close to root. See [SECURITY.md](https://github.com/williamblakedev/homelab-mcp/blob/main/SECURITY.md).
 
 ## Tools
 
@@ -66,8 +67,10 @@ In clients with a JSON config:
 | `homelab-mcp host` | `list_services`, `host_health`, `tail_log`, `restart_service`, `health_check`, `backup_status` | restart the services you mark restartable |
 | `homelab-mcp minecraft` | `server_status`, `list_players`, `whitelist`, `whitelist_add/remove`, `say`, `backup_world`, `list_backups`, `restart_server`, `server_log` | the whitelist, chat, backups and restarts, through RCON on the server |
 
-The Minecraft server is optional: fill in `[minecraft]` and add `homelab-mcp minecraft` to your client the same way.
-[examples/](examples/) has three more servers from my own setup.
+The Minecraft server is optional. Fill in `[minecraft]`, set `enable-rcon=true` and `rcon.password` in `server.properties`,
+and add it to your client the same way, with `minecraft` in place of `host`. A container must publish its game and RCON
+ports, ideally on 127.0.0.1 only.
+[examples/](https://github.com/williamblakedev/homelab-mcp/tree/main/examples) has three more servers from my own setup.
 
 ## Safety design
 
@@ -85,7 +88,7 @@ The model is treated as an untrusted caller. These rules are enforced in code, n
 - **Everything is logged.** Each call goes to `~/.local/state/homelab-mcp/audit.jsonl` with its outcome, including refusals.
   A refusal you didn't expect can mean something is steering the model.
 
-[SECURITY.md](SECURITY.md) lists what this does and doesn't protect against.
+[SECURITY.md](https://github.com/williamblakedev/homelab-mcp/blob/main/SECURITY.md) lists what this does and doesn't protect against.
 
 ### Lock down the SSH key
 

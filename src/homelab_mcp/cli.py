@@ -18,8 +18,14 @@ AGENT_STEPS = """Wrote {py} and {cfg}.
      ssh-keygen -t ed25519 -N "" -f ~/.ssh/homelab-mcp
 3. On the server, add one line to ~/.ssh/authorized_keys, ending with the text of ~/.ssh/homelab-mcp.pub:
      restrict,command="{python} -I $HOME/.homelab-mcp/homelab-agent.py" ssh-ed25519 AAAA...
-4. In ~/.ssh/config, add a host alias that uses that key with `IdentitiesOnly yes`.
-5. In homelab.toml, set [host].ssh_host to that alias and `agent = true`.
+4. In ~/.ssh/config on this computer, add:
+     Host homelab-mcp
+       HostName <the server's address>
+       User <your user there>
+       IdentityFile ~/.ssh/homelab-mcp
+       IdentitiesOnly yes
+5. In homelab.toml, set [host].ssh_host = "homelab-mcp" and agent = true.
+6. Run `uvx williamblakedev-homelab-mcp doctor`.
 
 Run this again after changing the allowlist or updating homelab-mcp, and copy the new files over."""
 AGENT_UPDATE = """Wrote {py} and {cfg}.

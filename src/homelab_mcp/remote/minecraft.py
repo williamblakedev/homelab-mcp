@@ -64,8 +64,10 @@ def _read_varint(sock):
         shift += 7
 
 
-def address(port):
+def address(port, setting):
     """Where this server's port really is. A container's own port number says nothing about the host's."""
+    if CONFIG.get(setting):
+        return "127.0.0.1", int(CONFIG[setting])
     s = job()
     return docker_port(s, port) if s["manager"] == "docker" else ("127.0.0.1", port)
 
@@ -125,7 +127,7 @@ def rcon():
     if p.get("enable-rcon") != "true" or not p.get("rcon.password"):
         raise Fail("RCON is not enabled in server.properties, so this action is unavailable.")
     try:
-        return Rcon(address(int(p.get("rcon.port", "25575"))), p["rcon.password"])
+        return Rcon(address(int(p.get("rcon.port", "25575")), "rcon_port"), p["rcon.password"])
     except OSError as exc:
         raise Fail("Server is not accepting RCON (%s). Is it running?" % exc)
 
@@ -141,7 +143,7 @@ def run_cmds(*cmds):
 # ---- actions ----
 def online_players():
     p = props()
-    st = ping(address(int(p.get("server-port", "25565"))))
+    st = ping(address(int(p.get("server-port", "25565")), "port"))
     pl = st.get("players") or {}  # some servers hide it
     return pl.get("online", 0), [x.get("name") for x in pl.get("sample") or []], st
 
@@ -274,22 +276,6 @@ def restart(a):
     return {"restarted": True, "players_kicked": n, "note": "Startup takes about a minute; check status."}
 
 
-# On top of redact(): anything typed into login plugins (including their admin and 2FA commands), and IP addresses.
-LOGIN_COMMAND = re.compile(r"(?i)(issued server command: /(?:\w+:)?(?:login|log|l|register|reg|unregister|unreg|"
-                           r"changepassword|changepass|changepw|cp|authme|nlogin|loginsecurity|ls|librelogin|jpremium|"
-                           r"2fa|totp|pin)\s).*")
-OCTET = r"(?:25[0-5]|2[0-4]\d|1?\d?\d)"
-IP = re.compile(
-    r"/\[?[0-9A-Fa-f]*:[0-9A-Fa-f]*:[0-9A-Fa-f:.]*(?:%\w+)?\]?:\d{1,5}\b"   # /[2001:db8::1]:51234, as Java prints it
-    r"|(?<![\d.])(?:" + OCTET + r"\.){3}" + OCTET + r"(?!\.?\d)(?::\d{1,5}\b)?"  # 1.2.3.4, with or without a port
-    r"|(?<![\w:])(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}(?![\w:])"          # full IPv6 (12:00:00 is too short)
-    r"|(?<![\w:])(?=[0-9A-Fa-f:]{0,37}::)[0-9A-Fa-f:]{3,39}(?![\w:])")       # shortened IPv6
-
-
-def clean(line):
-    return IP.sub("[REDACTED-IP]", LOGIN_COMMAND.sub(r"\1[REDACTED]", redact(line)))
-
-
 EVENT = re.compile(r"(joined the game|left the game|lost connection|<[^<>]{1,64}>|\[Server\]|issued server command|"
                    r"has made the advancement|was slain|died|ERROR|Exception|Can't keep up)")
 
@@ -304,9 +290,10 @@ def log(a):
         text = f.read().decode("utf-8", "replace").splitlines()
     if start:
         text = text[1:]  # probably cut in half, which could hide the "token=" that marks a secret
+    text = redact_lines(text)  # before the filter, which could drop the line that ends a key
     if a.get("events_only"):
         text = [l for l in text if EVENT.search(l)]
-    return {"lines": [clean(l) for l in redact_lines(text[-lines:])]}
+    return {"lines": [clean(l) for l in text[-lines:]]}
 
 
 def check(_):

@@ -14,7 +14,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 _SERVICE = {"manager", "unit", "user", "logs", "restartable"}
 _KEYS = {
     "host": {"ssh_host", "python", "agent", "notes", "ping_url", "services", "backup"},
-    "minecraft": {"root", "manager", "unit", "user", "launchd_label", "public_address", "keep_backups", "notes"},
+    "minecraft": {"root", "manager", "unit", "user", "launchd_label", "port", "rcon_port", "public_address", "keep_backups", "notes"},
     "audit": {"path", "enabled"},
 }
 
@@ -28,6 +28,13 @@ def path() -> Path:
         return Path(env).expanduser()
     in_repo = REPO_ROOT / "homelab.toml"
     return in_repo if in_repo.exists() else default_path()
+
+
+def _is_minecraft(cfg: dict, label: str, spec) -> bool:
+    mc = cfg.get("minecraft")
+    if not isinstance(mc, dict) or not isinstance(spec, dict):
+        return False
+    return str(spec.get("unit") or label).removesuffix(".service") == str(mc.get("unit") or mc.get("launchd_label")).removesuffix(".service")
 
 
 def load() -> dict:
@@ -68,14 +75,12 @@ def problems(cfg: dict) -> list[str]:
                     out.append(f'[{key}.services.{label}] logs must look like {{ name = "path" }}')
                 if not isinstance(spec.get("restartable", False), bool):
                     out.append(f"[{key}.services.{label}] restartable must be true or false")
-    mc = cfg.get("minecraft")
     host = cfg.get("host", cfg.get("mac"))
-    if isinstance(mc, dict) and isinstance(host, dict) and isinstance(host.get("services"), dict):
-        unit = str(mc.get("unit") or mc.get("launchd_label")).removesuffix(".service")
-        for label, spec in host["services"].items():
-            if isinstance(spec, dict) and spec.get("restartable") and str(spec.get("unit") or label).removesuffix(".service") == unit:
-                out.append(f"[host.services.{label}] is the Minecraft server. Remove `restartable` here, or it can be "
-                           "restarted without checking for players")
+    services = host.get("services") if isinstance(host, dict) else None
+    for label, spec in (services.items() if isinstance(services, dict) else ()):
+        if _is_minecraft(cfg, label, spec) and spec.get("restartable"):
+            out.append(f"[host.services.{label}] is the Minecraft server, so `restartable` is ignored here: use the minecraft "
+                       "server's restart_server, which checks for players")
     return out
 
 
@@ -86,7 +91,12 @@ def section(name: str) -> dict:
     found = CONFIG.get(name)
     if found is None and name == "host":
         found = CONFIG.get("mac")  # its name before 0.2
-    return dict(found or {})
+    found = dict(found or {})
+    if name == "host" and isinstance(found.get("services"), dict):
+        # restart_service has no player check, so it never applies to the Minecraft server, whatever the config says
+        found["services"] = {label: {**spec, "restartable": False, "minecraft": True} if _is_minecraft(CONFIG, label, spec) else spec
+                             for label, spec in found["services"].items()}
+    return found
 
 
 def instructions(name: str, default: str) -> str:

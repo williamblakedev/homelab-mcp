@@ -12,6 +12,8 @@
 - The helper runs with Python's isolated mode, so a stray `json.py` in the current or home folder can't run.
 - Private keys spread over several log lines, and secrets split by colour codes, are redacted.
 - Backups of a world no longer prune those of another world whose name starts the same.
+- More secret formats are redacted: `Authorization: Token`, `--password x`, JSON web tokens and Slack tokens.
+- `restart_service` never applies to the server set up in `[minecraft]`, because it has no player check.
 - `restartable` must be exactly `true`; other values used to count as yes.
 
 ### Added

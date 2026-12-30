@@ -26,7 +26,7 @@ mcp = HomelabServer(
 
 def _mc(action: str, args: dict | None = None, timeout: int = 60) -> dict:
     return run_remote("minecraft", action, args, timeout=timeout,
-                      config={k: MC.get(k) for k in ("root", "manager", "unit", "user", "launchd_label",
+                      config={k: MC.get(k) for k in ("root", "manager", "unit", "user", "launchd_label", "port", "rcon_port",
                                                "public_address", "keep_backups")})
 
 

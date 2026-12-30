@@ -46,6 +46,18 @@ def sh(args, timeout=20, merge=False):
     return p.returncode, p.stdout.decode("utf-8", "replace"), (p.stderr or b"").decode("utf-8", "replace")
 
 
+def user():
+    import pwd
+    return pwd.getpwuid(UID).pw_name
+
+
+def docker_fail(err):
+    if "permission denied" in err.lower():
+        return Fail("This user can't use Docker. Run on the server: sudo usermod -aG docker %s (that is close to root; "
+                    "see SECURITY.md)" % user())
+    return Fail("docker failed: %s" % err.strip()[-300:])
+
+
 def svc(name, spec):
     """Normalise one config entry to {name, manager, unit, user}."""
     manager = spec.get("manager") or ("launchd" if sys.platform == "darwin" else "systemd")
@@ -86,7 +98,7 @@ def svc_state(s):
     if code:
         if "no such container" in err.lower():
             return {"state": "not found", "running": None, "pid": None, "last_exit_status": None, "disabled": False}
-        raise Fail("docker failed: %s" % err.strip()[-300:])
+        raise docker_fail(err)
     st = json.loads(out)
     health = (st.get("Health") or {}).get("Status")
     return {"state": st.get("Status", "unknown") + (" (%s)" % health if health else ""),
@@ -121,18 +133,22 @@ def _sudo_without_password(unit):
     _, rules, _ = sh(["sudo", "-n", "-l"])
     if "!authenticate" in rules:
         return True
-    want, free = "%s restart %s" % (shutil.which("systemctl", path=ENV["PATH"]), unit), False
+    tail, free = " restart " + unit, False
+    systemctl = os.path.realpath(shutil.which("systemctl", path=ENV["PATH"]) or "/usr/bin/systemctl")
     for line in rules.splitlines():
-        m = re.match(r"\s*\([^)]*\)\s*(.*)", line)
+        m = re.match(r"\s*\(([^:)]*)[^)]*\)\s*(.*)", line)
+        if not m or not {"root", "ALL"} & {u.strip() for u in m.group(1).split(",")}:
+            continue  # a rule for running things as some other user
         nopass = False
-        for part in (m.group(1).split(", ") if m else []):
+        for part in m.group(2).split(", "):
             while True:
                 tag = re.match(r"([A-Z_]+):\s*", part)
                 if not tag:
                     break
                 nopass = {"NOPASSWD": True, "PASSWD": False}.get(tag.group(1), nopass)
                 part = part[tag.end():]
-            if part == "ALL" or fnmatch.fnmatchcase(want, part) or part == want.split()[0]:
+            path, _, args = part.partition(" ")  # /bin/systemctl and /usr/bin/systemctl can be the same file
+            if part == "ALL" or (os.path.realpath(path) == systemctl and (not args or fnmatch.fnmatchcase(tail, " " + args))):
                 free = nopass
     return free
 
@@ -143,7 +159,7 @@ def svc_restart_problem(s):
         if not _sudo_without_password(s["unit"]):
             return ("sudo won't allow it. Run `sudo visudo -f /etc/sudoers.d/homelab-mcp` on the server and add: "
                     "%s ALL=(root) NOPASSWD: %s restart %s" % (
-                        os.environ.get("USER") or "youruser", shutil.which("systemctl", path=ENV["PATH"]), s["unit"]))
+                        user(), shutil.which("systemctl", path=ENV["PATH"]), s["unit"]))
     return None
 
 
@@ -153,7 +169,7 @@ def svc_log(s, lines):
         code, out, err = sh(["journalctl"] + (["--user"] if s["user"] else []) +
                             ["--unit", s["unit"], "--lines", str(lines), "--no-pager", "--output", "short-iso"])
         if "not seeing messages from other users" in err:
-            raise Fail("This user can't read the system journal; add it to the systemd-journal group.")
+            raise Fail("This user can't read the system journal; run on the server: sudo usermod -aG systemd-journal %s" % user())
     elif s["manager"] == "docker":
         # containers log to both streams; merging them keeps the lines in order
         code, out, _ = sh(["docker", "logs", "--tail", str(lines), s["unit"]], merge=True)
@@ -171,7 +187,12 @@ def open_log(path):
         raise Refuse("%s is a symbolic link; list the real path in the config instead." % path)
     if not os.path.isfile(path):
         raise Fail("%s does not exist." % path)
-    return os.fdopen(os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)), "rb")
+    try:
+        return os.fdopen(os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)), "rb")
+    except PermissionError:
+        import grp
+        group = grp.getgrgid(os.stat(path).st_gid).gr_name
+        raise Fail("This user can't read %s. If its group may, run on the server: sudo usermod -aG %s %s" % (path, group, user()))
 
 
 def docker_port(s, port):
@@ -180,7 +201,7 @@ def docker_port(s, port):
     code, out, err = sh(["docker", "container", "inspect", "--format",
                          "{{json .NetworkSettings.Ports}}\n{{.HostConfig.NetworkMode}}", s["unit"]])
     if code:
-        raise Fail("docker failed: %s" % err.strip()[-300:])
+        raise docker_fail(err)
     ports, mode = out.strip().split("\n")
     if mode == "host":
         return "127.0.0.1", port

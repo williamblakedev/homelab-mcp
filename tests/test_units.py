@@ -277,6 +277,10 @@ def test_remote_config_tolerates_toml_dates(monkeypatch):
     ("< cookie: theme=dark; sid=s3cretvalue", "s3cretvalue"),
     ('{"cookie": "a=\\"x\\"; sid=s3cretvalue", "status": 200}', "s3cretvalue"),
     ('{"set-cookie":["a=b","sid=s3cretvalue"]}', "s3cretvalue"),
+    ("Authorization: Token s3cretvalue", "s3cretvalue"),
+    ("ran: mysqldump --password s3cretvalue --all", "s3cretvalue"),
+    ("got ey" + "J0eXAiOiJKV1Qi.eyJzdWIiOiIxMjM0.s3cretvalue", "s3cretvalue"),
+    ("slack xo" + "xb-123456789012-s3cretvalue", "s3cretvalue"),
     # found in review
     ("access_key: Bearer s3cretvalue", "s3cretvalue"),
     ("private_key: password: s3cretvalue", "s3cretvalue"),
@@ -300,6 +304,7 @@ def test_redaction_common_formats(line, secret):
     "cloned https://github.com/williamblakedev/homelab-mcp.git",
     "cookies enabled, cache_key=home, primary_key=42",
     "ssh bob@example.com: connection refused",
+    "usage: tool --token --verbose, basic setup done",
 ])
 def test_redaction_leaves_ordinary_lines_alone(line):
     assert load_remote("host").redact(line) == line
@@ -520,6 +525,8 @@ def test_private_keys_over_several_lines():
         out = m.redact_lines(["before", *part, *(["after"] if part[-1] == key[-1] else [])])
         assert out[0] == "before" and not any(b in l for b in body for l in out), out
         assert part[-1] != key[-1] or out[-1] == "after"
+    prefixed = ["[12:00:01] ERROR: " + l for l in key]
+    assert not any(b in l for b in body for l in m.redact_lines(prefixed))
     plain = ["sha256 " + "0123456789abcdef" * 4, "commit " + "a1b2c3d4e5" * 4, "GET /api/v1/items 200"]
     assert m.redact_lines(plain) == plain
 
@@ -541,6 +548,8 @@ def test_backups_of_another_world_are_left_alone(tmp_path, monkeypatch):
     ("    (ALL : ALL) ALL\n    (root) NOPASSWD: /usr/bin/systemctl restart other", False),  # allowed, but with a password
     ("    (ALL : ALL) ALL\n    (root) NOPASSWD: /usr/bin/systemctl restart web", True),
     ("    (ALL : ALL) NOPASSWD: ALL", True),
+    ("    (ALL : ALL) ALL\n    (postgres) NOPASSWD: ALL", False),
+    ("    (root) NOPASSWD: /opt/../usr/bin/systemctl restart web", True),  # another path to the same file
     ("    (root) NOPASSWD: /usr/bin/id, PASSWD: /usr/bin/systemctl restart web", False),
     ("    (root) NOPASSWD: SETENV: /usr/bin/id, /usr/bin/systemctl restart *", True)])
 def test_sudo_that_would_ask_for_a_password_is_a_problem(monkeypatch, rules, ok):
@@ -548,3 +557,70 @@ def test_sudo_that_would_ask_for_a_password_is_a_problem(monkeypatch, rules, ok)
     monkeypatch.setattr(m, "sh", lambda args, **k: (0, rules, ""))
     monkeypatch.setattr(m.shutil, "which", lambda *a, **k: "/usr/bin/systemctl")
     assert m._sudo_without_password("web") is ok
+
+
+def test_a_fake_key_header_does_not_hide_the_log(tmp_path, monkeypatch):
+    header = "-----BEGIN " + "PRIVATE KEY-----"
+    joins = [f"[12:00:{i:02}] [Server thread/INFO]: Steve{i} joined the game" for i in range(20)]
+    mc = _mc_with_log(tmp_path, monkeypatch, "\n".join(["<griefer> " + header, *joins, "<griefer> " + header.replace("BEGIN", "END")]) + "\n")
+    for events_only in (True, False):
+        assert [l for l in mc.log({"events_only": events_only})["lines"] if "joined" in l] == joins
+
+
+def test_events_after_a_real_key_are_kept(tmp_path, monkeypatch):
+    key = ["ERROR -----BEGIN " + "PRIVATE KEY-----", "abcdEFGH1234ijkl+/mnopQRSTuvwxYZ567890abcdEFGH1234ijklMNOPqrstUV", "c2hvcnQ=",
+           "-----END " + "PRIVATE KEY-----"]
+    mc = _mc_with_log(tmp_path, monkeypatch, "\n".join([*key, "Steve joined the game"]) + "\n")
+    for events_only in (True, False):
+        lines = mc.log({"events_only": events_only})["lines"]
+        assert lines[-1] == "Steve joined the game" and not any("abcd" in l or "c2hv" in l for l in lines)
+
+
+def test_ports_can_be_set_by_hand(monkeypatch):
+    mc = load_remote("minecraft")
+    monkeypatch.setattr(mc, "CONFIG", {"manager": "systemd", "unit": "mc", "port": 25566})
+    assert mc.address(25565, "port") == ("127.0.0.1", 25566) and mc.address(25575, "rcon_port") == ("127.0.0.1", 25575)
+
+
+def test_minecraft_cannot_be_restarted_through_the_host_tools(tmp_path):
+    cfg = tmp_path / "homelab.toml"
+    cfg.write_text('[host]\nssh_host = "x"\n[host.services.game]\nunit = "mc.service"\nrestartable = true\n'
+                   'logs = { out = "mc.log" }\n[host.services.web]\nrestartable = true\n[minecraft]\nunit = "mc"\n')
+    src = ("import asyncio, json\nfrom homelab_mcp import host as m\n"
+           "t = {t.name: t.input_schema for t in asyncio.run(m.mcp.list_tools())}\n"
+           "print(json.dumps([t['restart_service'], m.HOST['services']['game']]))")
+    out = subprocess.run([sys.executable, "-c", src], capture_output=True, text=True, check=True,
+                         env={**os.environ, "HOMELAB_MCP_CONFIG": str(cfg)})
+    schema, game = json.loads(out.stdout)
+    assert "game" not in json.dumps(schema) and "web" in json.dumps(schema) and game["restartable"] is False
+
+
+def test_minecraft_log_read_through_the_host_tools_is_cleaned(tmp_path, monkeypatch):
+    m = load_remote("host")
+    (tmp_path / "mc.log").write_text("bob issued server command: /login hunter2\nbob[/203.0.113.5:1] logged in\n")
+    monkeypatch.setattr(m, "HOME", str(tmp_path))
+    for d, v in ((m.SPECS, {"minecraft": True}), (m.SERVICES, {"out": "mc.log"})):
+        monkeypatch.setitem(d, "game", v)
+    out = "\n".join(m.tail_log({"service": "game"})["lines"])
+    assert "hunter2" not in out and "203.0.113.5" not in out and "logged in" in out
+
+
+@pytest.mark.parametrize("status,sent,body", [(200, "OK", "OK"), (200, '{"up": true}', {"up": True}), (503, "starting", "starting"),
+                                              (200, '{"token": "fake-value-1"}', '{"token": "[REDACTED]"}')])
+def test_health_check_accepts_any_answer(monkeypatch, status, sent, body):
+    import http.server
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(status)
+            self.end_headers()
+            self.wfile.write(sent.encode())
+
+        def log_message(self, *a):
+            pass
+    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.handle_request, daemon=True).start()
+    m = load_remote("host")
+    monkeypatch.setattr(m, "PING_URL", f"http://127.0.0.1:{srv.server_port}/")
+    assert m.health_check({}) == {"reachable": True, "http_status": status, "body": body}
+    srv.server_close()

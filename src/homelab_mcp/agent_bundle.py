@@ -13,7 +13,8 @@ from .common import REMOTE_DIR, VERSION
 from .config import section
 
 SETTINGS = {"host": ("services", "ping_url", "backup"),
-            "minecraft": ("root", "manager", "unit", "user", "launchd_label", "public_address", "keep_backups")}
+            "minecraft": ("root", "manager", "unit", "user", "launchd_label", "port", "rcon_port",
+                          "public_address", "keep_backups")}
 
 
 def build(out: Path) -> tuple[Path, Path]:

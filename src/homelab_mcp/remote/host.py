@@ -7,6 +7,7 @@ import re
 import shutil
 import sys
 import time
+import urllib.error
 import urllib.request
 
 HOME = os.path.expanduser("~")
@@ -130,6 +131,8 @@ def tail_log(a):
                  "modified": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(st.st_mtime))}
     # Redact BEFORE filtering, or `contains` could be used to guess a secret one character at a time.
     out = redact_lines(raw)
+    if SPECS[label].get("minecraft"):  # set by config.py for the server in [minecraft]
+        out = [clean(l) for l in out]
     grep = a.get("contains")
     if grep:
         out = [l for l in out if grep.lower() in l.lower()]
@@ -150,9 +153,19 @@ def health_check(_):
         raise Fail("No [host].ping_url configured.")
     try:
         with urllib.request.urlopen(PING_URL, timeout=5) as r:
-            return {"http_status": r.status, "body": json.loads(r.read().decode())}
+            status, raw = r.status, r.read(20000)
+    except urllib.error.HTTPError as exc:  # it answered, just not with a 200
+        status, raw = exc.code, exc.read(20000)
     except Exception as exc:
         return {"reachable": False, "error": "%s: %s" % (type(exc).__name__, exc)}
+    text = raw.decode("utf-8", "replace")
+    body = "\n".join(redact_lines(text.splitlines()))[:2000]
+    if body == text:  # nothing to hide, so JSON can stay structured
+        try:
+            body = json.loads(text)
+        except ValueError:
+            pass
+    return {"reachable": True, "http_status": status, "body": body}
 
 
 def backup_status(_):

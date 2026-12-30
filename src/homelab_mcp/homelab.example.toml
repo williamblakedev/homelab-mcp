@@ -41,6 +41,8 @@ notes = ""
 # root = "~/minecraft"           # folder with server.properties; for a container, the mounted data folder
 # manager = "docker"
 # unit = "minecraft"             # a container must publish its game and RCON ports: -p 127.0.0.1:25575:25575
+# port = 25566                   # only if the port on this machine isn't the one in server.properties, such as
+# rcon_port = 25576              #   a container started by a systemd unit; found by itself for manager = "docker"
 # public_address = ""            # shown by server_status
 # keep_backups = 10
 # notes = ""
