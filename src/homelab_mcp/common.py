@@ -30,7 +30,8 @@ def run_remote(script: str, action: str, args: dict | None = None, timeout: int 
     if not SSH_HOST:
         raise ToolError("Set [mac].ssh_host in homelab.toml (see homelab.example.toml).")
     source = f"CONFIG = __import__('json').loads({json.dumps(config or {}, default=str)!r})\n"
-    source += (REMOTE_DIR / f"{script}.py").read_text(encoding="utf-8")
+    for name in ("redact", script):  # redact.py first: the helpers call its redact()
+        source += (REMOTE_DIR / f"{name}.py").read_text(encoding="utf-8") + "\n"
     request = json.dumps({"action": action, "args": args or {}})
     source += f"\nimport json as _j\nprint(_j.dumps(dispatch(_j.loads({request!r}))))\n"
     try:

@@ -6,6 +6,7 @@ import struct
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -22,6 +23,7 @@ def load_remote(name):
     spec = importlib.util.spec_from_file_location(f"remote_{name}", REMOTE / f"{name}.py")
     mod = importlib.util.module_from_spec(spec)
     mod.CONFIG = json.loads(json.dumps(cfg))
+    exec((REMOTE / "redact.py").read_text(encoding="utf-8"), mod.__dict__)  # run_remote sends it first
     spec.loader.exec_module(mod)
     return mod
 
@@ -406,3 +408,124 @@ def test_empty_allowlist_removes_the_tool(tmp_path, toml, present, absent):
     assert present | {"list_services"} <= set(names)
     assert not absent & set(names)
     assert "restart_service" not in notes
+
+
+# ---- minecraft: logs are redacted, and restart refuses when it can't tell who is online ----
+def _mc_with_log(tmp_path, monkeypatch, text):
+    mc = load_remote("minecraft")
+    (tmp_path / "logs").mkdir()
+    (tmp_path / "logs" / "latest.log").write_text(text, encoding="utf-8")
+    monkeypatch.setattr(mc, "ROOT", str(tmp_path))
+    return mc
+
+
+@pytest.mark.parametrize("line,secret,kept", [
+    ("[Server thread/ERROR]: webhook failed token=fake-value-1", "fake-value-1", "webhook failed"),
+    ("[Server thread/INFO]: Steve issued server command: /login hunter2", "hunter2", "Steve issued server command: /login"),
+    ("[Server thread/INFO]: Steve issued server command: /authme:register hunter2 hunter2", "hunter2", "register"),
+    ("[Server thread/INFO]: Steve (/203.0.113.9:51234) lost connection: Timed out", "203.0.113.9", "lost connection: Timed out"),
+    ("[Server thread/INFO]: Steve issued server command: /ban-ip 203.0.113.9", "203.0.113.9", "/ban-ip"),
+    ("[Server thread/ERROR]: Banned IP 203.0.113.9: griefing", "203.0.113.9", "griefing"),
+    ("[Server thread/ERROR]: banned 2001:db8::1 today", "2001:db8", "today"),
+    ("[Server thread/INFO]: Steve issued server command: /authme changepassword alex hunter2", "hunter2", "/authme"),
+    ("[Server thread/INFO]: Steve issued server command: /nlogin register alex hunter2", "hunter2", "/nlogin"),
+    ("[Server thread/INFO]: Steve issued server command: /2fa 123456", "123456", "/2fa"),
+    ("[Server thread/INFO]: Steve (/[2001:db8:0:0:0:0:0:1]:51234) lost connection: Timed out", "2001:db8", "lost connection"),
+    ("[Server thread/INFO]: Steve (/2001:db8:0:0:0:0:0:1:51234) lost connection: Timed out", "2001:db8", "lost connection"),
+])
+@pytest.mark.parametrize("events_only", [True, False])
+def test_minecraft_log_is_redacted(tmp_path, monkeypatch, line, secret, kept, events_only):
+    mc = _mc_with_log(tmp_path, monkeypatch, line + "\n")
+    lines = mc.log({"events_only": events_only})["lines"]
+    assert secret not in "\n".join(lines) and kept in lines[0]
+
+
+def test_minecraft_log_leaves_ordinary_lines_alone(tmp_path, monkeypatch):
+    text = ["[12:00:03] [Server thread/INFO]: Steve joined the game",
+            "[12:00:04] [Server thread/INFO]: <Steve> meet at 10/12:30, see mods/1.21:2 on 1.21.4, a::zoom",
+            "[12:00:05] [Server thread/INFO]: Steve issued server command: /tp Steve 1 2 3"]
+    mc = _mc_with_log(tmp_path, monkeypatch, "\n".join(text) + "\n")
+    assert mc.log({"events_only": False})["lines"] == text
+
+
+def test_minecraft_log_drops_a_line_cut_in_half(tmp_path, monkeypatch):
+    # Reading starts mid-file, so the first line can lose the "token=" that marks its value as a secret.
+    tail = "x" * 399_970 + "\n"
+    mc = _mc_with_log(tmp_path, monkeypatch, "token=" + "A" * 50 + "TAILOFKEY\n" + tail)
+    assert "TAILOFKEY" not in "\n".join(mc.log({"events_only": False})["lines"])
+
+
+def _mc_restart(monkeypatch, online, pid=123, loaded=True):
+    mc = load_remote("minecraft")
+    ran = []
+
+    def check():
+        if isinstance(online, Exception):
+            raise online
+        if isinstance(online, dict):  # a raw status reply
+            return (online.get("players") or {}).get("online", 0), [], online
+        return online, ["alex"] * online, {"players": {"online": online}}
+
+    monkeypatch.setattr(mc, "online_players", check)
+    monkeypatch.setattr(mc, "launchd_state", lambda: {"loaded": loaded, "pid": pid})
+    monkeypatch.setattr(mc, "run_cmds", lambda *c: (_ for _ in ()).throw(TimeoutError("rcon hung")))
+    monkeypatch.setattr(mc.time, "sleep", lambda s: None)
+    monkeypatch.setattr(mc.os, "getuid", lambda: 501, raising=False)
+    # Replace the module's own reference, not subprocess.run itself, so nothing real can be restarted
+    monkeypatch.setattr(mc, "subprocess", type("S", (), {"run": staticmethod(
+        lambda cmd, **kw: ran.append(cmd) or subprocess.CompletedProcess(cmd, 0, "", ""))}))
+    return mc, ran
+
+
+@pytest.mark.parametrize("problem", [TimeoutError("timed out"), ConnectionRefusedError("refused"), ValueError("bad json"),
+                                     {"version": {}}, {"players": {"max": 20}}, {"players": None}])
+def test_restart_refuses_when_player_check_fails(monkeypatch, problem):
+    mc, ran = _mc_restart(monkeypatch, problem)
+    with pytest.raises(mc.Fail, match="Can't tell"):
+        mc.restart({})
+    assert ran == []
+
+
+def test_restart_override_works_on_a_hung_server(monkeypatch):
+    mc, ran = _mc_restart(monkeypatch, TimeoutError("timed out"))
+    out = mc.restart({"even_if_players_online": True})
+    assert out["players_kicked"] is None and len(ran) == 1
+
+
+def test_restart_starts_a_stopped_server(monkeypatch):
+    mc, ran = _mc_restart(monkeypatch, ConnectionRefusedError("refused"), pid=None)
+    assert mc.restart({})["players_kicked"] == 0 and len(ran) == 1
+
+
+def test_restart_with_players_or_nobody(monkeypatch):
+    mc, ran = _mc_restart(monkeypatch, 1)
+    with pytest.raises(mc.Fail, match="alex"):
+        mc.restart({})
+    assert ran == []
+    mc, ran = _mc_restart(monkeypatch, 0)
+    assert mc.restart({})["players_kicked"] == 0 and len(ran) == 1
+
+
+def test_restart_refuses_when_launchd_does_not_know_the_job(monkeypatch):
+    mc, ran = _mc_restart(monkeypatch, TimeoutError("timed out"), pid=None, loaded=False)
+    with pytest.raises(mc.Fail, match="Can't tell"):
+        mc.restart({})
+    assert ran == []
+
+
+def test_the_script_that_is_really_sent_redacts(tmp_path, monkeypatch):
+    """Runs everything run_remote sends, so a helper that is not sent along can't go unnoticed."""
+    (tmp_path / "logs").mkdir()
+    (tmp_path / "logs" / "latest.log").write_text("ERROR token=fake-value-1\n")
+    real_run = subprocess.run
+    monkeypatch.setattr(common.subprocess, "run", lambda cmd, **kw: real_run([sys.executable, "-"], **kw))
+    assert common.run_remote("minecraft", "log", {}, config={"root": str(tmp_path)}) == {"lines": ["ERROR token=[REDACTED]"]}
+
+
+@pytest.mark.parametrize("line", ["a-" * 100_000, "authorization" + " " * 100_000, "token" * 40_000, "1.2.3." * 30_000,
+                                  "/a:" * 60_000, "a:" * 100_000], ids=lambda s: s[:14])
+def test_hostile_lines_do_not_stall_redaction(line):
+    mc = load_remote("minecraft")
+    t0 = time.perf_counter()
+    mc.clean(line)
+    assert time.perf_counter() - t0 < 2  # time grew with the square of the length (48 s for one 48 KB line)

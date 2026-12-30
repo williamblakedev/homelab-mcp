@@ -139,7 +139,7 @@ def launchd_state():
 def online_players():
     p = props()
     st = ping(int(p.get("server-port", "25565")))
-    pl = st.get("players", {})
+    pl = st.get("players") or {}  # some servers hide it
     return pl.get("online", 0), [x.get("name") for x in pl.get("sample") or []], st
 
 
@@ -151,7 +151,7 @@ def status(_):
         n, names, st = online_players()
         desc = st.get("description")
         out.update({"accepting_connections": True, "version": st.get("version", {}).get("name"),
-                    "players_online": n, "players_max": st.get("players", {}).get("max"), "players": names,
+                    "players_online": n, "players_max": (st.get("players") or {}).get("max"), "players": names,
                     "motd": desc.get("text") if isinstance(desc, dict) else desc})
     except (OSError, Fail, ValueError) as exc:
         out.update({"accepting_connections": False, "error": "%s: %s" % (type(exc).__name__, exc)})
@@ -241,17 +241,25 @@ def list_backups(_):
 
 def restart(a):
     try:
-        n, names, _ = online_players()
-    except (OSError, Fail, ValueError):
-        n, names = 0, []
+        n, names, st = online_players()
+        if type((st.get("players") or {}).get("online")) is not int:
+            raise Fail("the server didn't report a player count")
+    except (OSError, Fail, ValueError) as exc:
+        # A stopped server has nobody on it. A running one that doesn't answer may be lagging with players on,
+        # and a job launchd doesn't know may be running some other way.
+        job = launchd_state()
+        n, names = (0 if job["loaded"] and not job["pid"] else None), []
+        if n is None and not a.get("even_if_players_online"):
+            raise Fail("Can't tell whether anyone is online (%s: %s). Refusing to restart; pass "
+                       "even_if_players_online to override." % (type(exc).__name__, exc))
     if n and not a.get("even_if_players_online"):
         raise Fail("%d player(s) online (%s). Refusing to restart; pass even_if_players_online to override."
                    % (n, ", ".join(filter(None, names)) or "names hidden"))
-    if n:
+    if n != 0:
         try:
             run_cmds("say Server restarting in 10 seconds")
             time.sleep(10)
-        except Fail:
+        except (OSError, Fail):  # a hung server can't pass on the warning
             pass
     uid = os.getuid()
     p = subprocess.run(["launchctl", "kickstart", "-k", "gui/%d/%s" % (uid, LABEL)], capture_output=True, text=True,
@@ -259,6 +267,22 @@ def restart(a):
     if p.returncode:
         raise Fail("kickstart failed: %s" % (p.stderr or p.stdout).strip())
     return {"restarted": True, "players_kicked": n, "note": "Startup takes about a minute; check status."}
+
+
+# On top of redact(): anything typed into login plugins (including their admin and 2FA commands), and IP addresses.
+LOGIN_COMMAND = re.compile(r"(?i)(issued server command: /(?:\w+:)?(?:login|log|l|register|reg|unregister|unreg|"
+                           r"changepassword|changepass|changepw|cp|authme|nlogin|loginsecurity|ls|librelogin|jpremium|"
+                           r"2fa|totp|pin)\s).*")
+OCTET = r"(?:25[0-5]|2[0-4]\d|1?\d?\d)"
+IP = re.compile(
+    r"/\[?[0-9A-Fa-f]*:[0-9A-Fa-f]*:[0-9A-Fa-f:.]*(?:%\w+)?\]?:\d{1,5}\b"   # /[2001:db8::1]:51234, as Java prints it
+    r"|(?<![\d.])(?:" + OCTET + r"\.){3}" + OCTET + r"(?!\.?\d)(?::\d{1,5}\b)?"  # 1.2.3.4, with or without a port
+    r"|(?<![\w:])(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}(?![\w:])"          # full IPv6 (12:00:00 is too short)
+    r"|(?<![\w:])(?=[0-9A-Fa-f:]{0,37}::)[0-9A-Fa-f:]{3,39}(?![\w:])")       # shortened IPv6
+
+
+def clean(line):
+    return IP.sub("[REDACTED-IP]", LOGIN_COMMAND.sub(r"\1[REDACTED]", redact(line)))
 
 
 EVENT = re.compile(r"(joined the game|left the game|lost connection|<[^>]+>|\[Server\]|issued server command|"
@@ -270,11 +294,14 @@ def log(a):
     with open(os.path.join(ROOT, "logs", "latest.log"), "rb") as f:
         f.seek(0, 2)
         size = f.tell()
-        f.seek(max(0, size - 400000))
+        start = max(0, size - 400000)
+        f.seek(start)
         text = f.read().decode("utf-8", "replace").splitlines()
+    if start:
+        text = text[1:]  # probably cut in half, which could hide the "token=" that marks a secret
     if a.get("events_only"):
         text = [l for l in text if EVENT.search(l)]
-    return {"lines": text[-lines:]}
+    return {"lines": [clean(l) for l in text[-lines:]]}
 
 
 ACTIONS = {"status": status, "players": players, "whitelist_list": whitelist_list, "whitelist_add": whitelist_add,

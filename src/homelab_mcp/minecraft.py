@@ -73,14 +73,15 @@ def list_backups() -> dict:
 
 @mcp.tool(annotations=DISRUPTIVE)
 def restart_server(even_if_players_online: bool = False) -> dict:
-    """Restart the server process. Refuses while anyone is online unless even_if_players_online is true
-    (then it warns in chat and waits 10 s first)."""
+    """Restart the server process. Refuses while anyone is online, or when it can't tell, unless
+    even_if_players_online is true (then it warns in chat and waits 10 s first)."""
     return _mc("restart", {"even_if_players_online": even_if_players_online}, timeout=120)
 
 
 @mcp.tool(annotations=READ)
 def server_log(lines: int = 100, events_only: bool = True) -> dict:
-    """Recent latest.log lines (max 500). events_only keeps joins/leaves, chat, deaths, commands, errors and lag."""
+    """Recent latest.log lines (max 500), with secrets, login commands and player IPs
+    redacted. events_only keeps joins/leaves, chat, deaths, commands, errors and lag."""
     return _mc("log", {"lines": lines, "events_only": events_only})
 
 

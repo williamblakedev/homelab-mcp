@@ -13,7 +13,7 @@ They run my own setup. The interesting part is not the plumbing. It's what an ag
 | Server | Tools | What it can change |
 |---|---|---|
 | `macserver-ops` | `list_services`, `host_health`, `tail_log`, `restart_service`, `alfred_ping`, `backup_status` | restart only the launchd jobs the config marks restartable |
-| `minecraft` | `server_status`, `list_players`, `whitelist`, `whitelist_add/remove`, `say`, `backup_world`, `list_backups`, `restart_server`, `server_log` | via RCON on the host; restart refuses while players are online |
+| `minecraft` | `server_status`, `list_players`, `whitelist`, `whitelist_add/remove`, `say`, `backup_world`, `list_backups`, `restart_server`, `server_log` | via RCON on the host; restart refuses while players are online or can't be counted |
 | `hx510-router` | `router_session_status`, `router_overview`, `router_clients`, `router_read` | nothing (read-only) |
 | `pc-health` | `smart_report`, `disks_and_volumes`, `temperatures`, `storage_errors`, `backup_drive_status` | nothing (read-only) |
 | `budget` | `week_report`, `saved_report`, `list_saved_reports`, `search_spending`, `suggest_rules`, `accounts` | only its own report files; never budget rules |
@@ -30,9 +30,10 @@ The model is treated as an untrusted caller. Every rule below is enforced in cod
   With no jobs to choose from, the tool isn't offered. A job disabled in launchd can't be restarted at all.
 - **Redact before filter.** Logs are scrubbed of tokens, passwords, `Bearer`/`Bot` credentials, Discord tokens,
   `sk-` keys, GitHub tokens, AWS access key IDs, cookies and passwords in URLs *before* the `contains` filter
-  runs, so the filter can't be used to guess a secret one character at a time (regression-tested).
-- **Disruptive actions refuse by default.** `restart_server` refuses while anyone is online unless explicitly
-  overridden, then warns in chat and waits. `backup_world` always turns saving back on in a `finally`, and
+  runs, so the filter can't be used to guess a secret one character at a time (regression-tested). Minecraft logs also
+  lose login-plugin commands' arguments and IP addresses.
+- **Disruptive actions refuse by default.** `restart_server` refuses while anyone is online, or when it can't tell, unless
+  explicitly overridden, then warns in chat and waits. `backup_world` always turns saving back on in a `finally`, and
   partial archives are deleted.
 - **Fragile hardware gets a governor.** The router's web server has crashed on a malformed request before,
   so the router server only sends reads that worked in a captured snapshot. It allows one admin session at
@@ -89,7 +90,7 @@ You can browse the tools and see the quality score on [Glama](https://glama.ai/m
 ## Develop
 
 ```bash
-uv run pytest -q      # 70 unit tests, offline, run against tests/fixture.toml
+uv run pytest -q      # 113 unit tests, offline, run against tests/fixture.toml
 uv run python tests/smoke.py    # live: starts each server over stdio and calls its read-only tools
 ```
 
