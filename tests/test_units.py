@@ -45,7 +45,7 @@ def test_run_remote_passes_hostile_args_as_data(monkeypatch):
     monkeypatch.setattr(common.subprocess, "run", fake_run)
     hostile = "x'; rm -rf ~ #\"\n''' $(reboot) `id` \\ ünïcode"
     got = common.run_remote("host", "tail_log", {"contains": hostile})
-    assert got == {"action": "tail_log", "args": {"contains": hostile}}
+    assert (got["action"], got["args"]) == ("tail_log", {"contains": hostile})
     assert captured["cmd"][-2:] == ["/usr/bin/python3", "-"]  # constant remote command
 
 

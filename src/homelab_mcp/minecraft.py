@@ -1,14 +1,21 @@
 """minecraft: admin for a Fabric/vanilla Minecraft server (RCON runs on the server itself)."""
 from __future__ import annotations
 
-from mcp.server import MCPServer
+from typing import Annotated
+
+from mcp.server.elicitation import AcceptedElicitation, ElicitationResult
+from mcp.server.mcpserver import Context
+from mcp.server.mcpserver.resolve import Elicit, Resolve
+from mcp.types import ClientCapabilities, ElicitationCapability
+from pydantic import BaseModel, Field
 
 from .common import DISRUPTIVE, READ, WRITE, run_remote
 from .config import instructions, section
+from .server import HomelabServer, Refused
 
 MC = section("minecraft")
 
-mcp = MCPServer(
+mcp = HomelabServer(
     "minecraft",
     instructions=instructions("minecraft", (
         "Admin for a whitelisted Minecraft server. Check status before anything disruptive, and take a backup "
@@ -72,10 +79,28 @@ def list_backups() -> dict:
     return _mc("list_backups")
 
 
+class Approval(BaseModel):
+    approve: bool = Field(description="Restart now, even if it disconnects players")
+
+
+def ask_user(ctx: Context, even_if_players_online: bool) -> Elicit[Approval] | Approval:
+    """The override is the user's decision, so ask them directly. The model never sees or answers this question."""
+    if not even_if_players_online:
+        return Approval(approve=False)  # nothing to approve: the server's own check decides
+    if not ctx.session.check_client_capability(ClientCapabilities(elicitation=ElicitationCapability())):
+        raise Refused("Overriding the player check needs the user's approval, and this MCP client can't ask them. "
+                      "They can restart the server themselves, or wait until nobody is online.")
+    return Elicit("The assistant wants to restart the Minecraft server even if players are online. "
+                  "They get a 10-second warning in chat. Restart now?", Approval)
+
+
 @mcp.tool(annotations=DISRUPTIVE)
-def restart_server(even_if_players_online: bool = False) -> dict:
+def restart_server(approval: Annotated[ElicitationResult[Approval], Resolve(ask_user)],
+                   even_if_players_online: bool = False) -> dict:
     """Restart the server process. Refuses while anyone is online, or when it can't tell, unless
-    even_if_players_online is true (then it warns in chat and waits 10 s first)."""
+    even_if_players_online is true. That override asks the user to approve, then warns in chat and waits 10 s."""
+    if even_if_players_online and not (isinstance(approval, AcceptedElicitation) and approval.data.approve):
+        raise Refused("The user did not approve the restart.")
     return _mc("restart", {"even_if_players_online": even_if_players_online}, timeout=120)
 
 

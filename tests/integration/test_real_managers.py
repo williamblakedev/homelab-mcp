@@ -49,6 +49,15 @@ log = "@manager"
 """
 
 
+SERVER_SIDE = """
+[host]
+ssh_host = "testbox"
+[host.services.web]
+unit = "demo-web.service"
+logs = { journal = "@manager" }
+"""
+
+
 def docker(*args):
     return subprocess.run(["docker", *args], capture_output=True, text=True, check=True, timeout=600).stdout.strip()
 
@@ -77,7 +86,13 @@ def box(tmp_path_factory):
     ctx = tmp / "ctx"
     ctx.mkdir()
     shutil.copy(HERE / "Dockerfile", ctx)
-    shutil.copy(tmp / "key.pub", ctx / "authorized_keys")
+    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(tmp / "agent_key")], check=True)
+    (tmp / "agent.toml").write_text(SERVER_SIDE)
+    subprocess.run([sys.executable, "-c", "from homelab_mcp.cli import main; main()", "agent", str(ctx)], check=True,
+                   stdout=subprocess.DEVNULL, env={**os.environ, "HOMELAB_MCP_CONFIG": str(tmp / "agent.toml")})
+    (ctx / "authorized_keys").write_text(
+        (tmp / "key.pub").read_text() + 'restrict,command="/usr/bin/python3 -I $HOME/.homelab-mcp/homelab-agent.py" '
+        + (tmp / "agent_key.pub").read_text())
     docker("build", "-q", "-t", name, str(ctx))
     try:
         docker("run", "-dt", "--name", name, "--memory", "256m", "-e", "container=docker", "--cgroupns", "private",
@@ -86,6 +101,8 @@ def box(tmp_path_factory):
         port = docker("port", name, "22/tcp").rsplit(":", 1)[1]
         (tmp / "ssh_config").write_text(f"Host testbox\n HostName 127.0.0.1\n Port {port}\n User ops\n IdentityFile {tmp}/key\n"
                                         " IdentitiesOnly yes\n StrictHostKeyChecking no\n UserKnownHostsFile /dev/null\n LogLevel ERROR\n")
+        with (tmp / "ssh_config").open("a") as f:
+            f.write((tmp / "ssh_config").read_text().replace("Host testbox", "Host agentbox").replace("/key\n", "/agent_key\n"))
         (tmp / "bin").mkdir()  # an ssh that uses only this config, so yours is never touched
         (tmp / "bin" / "ssh").write_text(f'#!/bin/sh\nexec {shutil.which("ssh")} -F "{tmp}/ssh_config" "$@"\n')
         (tmp / "bin" / "ssh").chmod(0o755)
@@ -132,6 +149,18 @@ def test_systemd_restarts(box):
     assert r[5][0]                                                 # not restartable: rejected by the schema
     after = {s["label"]: s["pid"] for s in json.loads(call(box["cfg"], ("list_services", {}), path=box["path"])[0][1])["services"]}
     assert after["db"] == pid["db"]
+
+
+def test_key_locked_to_the_agent(box):
+    """The client's config allows restarts; the server's copy doesn't, and the server wins."""
+    cfg = box["tmp"] / "client.toml"
+    cfg.write_text(SYSTEMD.replace('ssh_host = "testbox"', 'ssh_host = "agentbox"\nagent = true'))
+    r = call(cfg, ("tail_log", {"service": "web", "log": "journal"}), ("restart_service", {"service": "web"}),
+             ("restart_service", {"service": "db"}), path=box["path"])
+    assert not r[0][0] and "token=[REDACTED]" in r[0][1]
+    assert r[1][0] and "not restartable" in r[1][1] and r[2][0]
+    shell = subprocess.run([str(box["tmp"] / "bin/ssh"), "agentbox", "id; cat /etc/passwd"], input="", capture_output=True, text=True)
+    assert "uid=" not in shell.stdout and "root:" not in shell.stdout and "only accepts" in shell.stdout
 
 
 def test_docker(tmp_path):

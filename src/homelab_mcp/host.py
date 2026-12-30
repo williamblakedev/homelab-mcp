@@ -7,10 +7,9 @@ from __future__ import annotations
 
 from typing import Literal
 
-from mcp.server import MCPServer
-
 from .common import DISRUPTIVE, READ, run_remote
 from .config import instructions, section
+from .server import HomelabServer
 
 HOST = section("host")
 _services = HOST.get("services") or {}
@@ -20,7 +19,7 @@ _restartable = tuple(label for label, spec in _services.items() if spec.get("res
 # Literal types put the allowlists into the tool schema, so the model sees the valid choices up front.
 # Literal can't be empty, so a tool with nothing to choose from is left out below.
 
-mcp = MCPServer(
+mcp = HomelabServer(
     "homelab-host",
     instructions=instructions("host", (
         "Operate an always-on server over SSH: services, host health, logs and the nightly backup. "

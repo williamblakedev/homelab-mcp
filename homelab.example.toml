@@ -4,6 +4,7 @@
 
 [host]
 ssh_host = "homeserver"          # an ~/.ssh/config alias with key login, or "local" if this is the server
+# agent = true                   # the allowlist lives on the server: see "Lock down the SSH key" in the README
 # python = "/usr/bin/python3"    # Python 3.9 or newer on the server
 notes = ""
 # ping_url = "http://127.0.0.1:8080/health"   # optional; health_check fetches it from the server itself
@@ -42,3 +43,7 @@ logs = { output = "@manager" }
 # public_address = ""            # shown by server_status
 # keep_backups = 10
 # notes = ""
+
+# [audit]                        # every tool call, allowed or refused, is logged on this computer
+# path = "~/.local/state/homelab-mcp/audit.jsonl"
+# enabled = true

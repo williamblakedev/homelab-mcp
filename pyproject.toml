@@ -11,8 +11,8 @@ dependencies = [
 ]
 
 [project.scripts]
-homelab-mcp-host = "homelab_mcp.host:main"
-homelab-mcp-minecraft = "homelab_mcp.minecraft:main"
+homelab-mcp = "homelab_mcp.cli:main"
+williamblakedev-homelab-mcp = "homelab_mcp.cli:main"  # so `uvx williamblakedev-homelab-mcp` works
 
 [project.urls]
 Repository = "https://github.com/williamblakedev/homelab-mcp"

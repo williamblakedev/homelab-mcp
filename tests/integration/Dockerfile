@@ -12,6 +12,7 @@ RUN printf '#!/bin/sh\necho "started token=fake-journal-secret"\nexec sleep infi
     && echo 'ops ALL=(root) NOPASSWD: /usr/bin/systemctl restart demo-web.service' > /etc/sudoers.d/ops \
     && printf 'one\npassword=fake-file-secret\n' > /home/ops/app.log && ln -s /etc/passwd /home/ops/link.log
 COPY authorized_keys /home/ops/.ssh/authorized_keys
+COPY homelab-agent.* /home/ops/.homelab-mcp/
 RUN chown -R ops:ops /home/ops && chmod 700 /home/ops/.ssh && chmod 600 /home/ops/.ssh/authorized_keys
 STOPSIGNAL SIGRTMIN+3
 CMD ["/sbin/init"]

@@ -100,7 +100,7 @@ def _health_mac():
 def open_log(path):
     # A service that can write to its log folder could swap the log for a link to some other file.
     if os.path.islink(path):
-        raise Fail("%s is a symbolic link; list the real path in the config instead." % path)
+        raise Refuse("%s is a symbolic link; list the real path in the config instead." % path)
     if not os.path.isfile(path):
         raise Fail("%s does not exist." % path)
     return os.fdopen(os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)), "rb")
@@ -122,13 +122,13 @@ def tail_file(path, lines):
 def tail_log(a):
     label, which = a.get("service"), a.get("log")
     if label not in SERVICES:
-        raise Fail("Unknown service %r. Known: %s" % (label, ", ".join(SERVICES)))
+        raise Refuse("Unknown service %r. Known: %s" % (label, ", ".join(SERVICES)))
     logs = SERVICES[label]
     if not logs:
         raise Fail("%s has no log file configured." % label)
     which = which or sorted(logs)[0]
     if which not in logs:
-        raise Fail("%s logs: %s" % (label, ", ".join(sorted(logs))))
+        raise Refuse("%s logs: %s" % (label, ", ".join(sorted(logs))))
     lines = max(1, min(int(a.get("lines", 100)), 500))
     if logs[which] == "@manager":
         raw, about = svc_log(svc(label, SPECS[label]), lines), {"source": "journal or container output"}
@@ -148,7 +148,7 @@ def tail_log(a):
 def restart(a):
     label = a.get("service")
     if label not in RESTARTABLE:
-        raise Fail("%s is not restartable from this tool. Allowed: %s" % (label, ", ".join(sorted(RESTARTABLE))))
+        raise Refuse("%s is not restartable from this tool. Allowed: %s" % (label, ", ".join(sorted(RESTARTABLE))))
     svc_restart(svc(label, SPECS[label]))
     time.sleep(3)
     return {"restarted": label, "now": job_state(label)}
@@ -184,9 +184,4 @@ ACTIONS = {"services": services, "health": health, "tail_log": tail_log, "restar
 
 
 def dispatch(req):
-    try:
-        return {"ok": ACTIONS[req["action"]](req.get("args") or {})}
-    except Fail as exc:
-        return {"error": str(exc)}
-    except Exception as exc:
-        return {"error": "%s: %s" % (type(exc).__name__, exc)}
+    return run_action(ACTIONS, req)

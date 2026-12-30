@@ -15,7 +15,22 @@ ENV.setdefault("XDG_RUNTIME_DIR", "/run/user/%d" % UID)  # systemctl --user need
 
 
 class Fail(Exception):
-    pass
+    """Something went wrong. The message goes back to the model."""
+
+
+class Refuse(Fail):
+    """A safety rule said no. Logged as a refusal by the client."""
+
+
+def run_action(actions, req):
+    try:
+        return {"ok": actions[req["action"]](req.get("args") or {})}
+    except Refuse as exc:
+        return {"error": str(exc), "refused": True}
+    except Fail as exc:
+        return {"error": str(exc)}
+    except Exception as exc:
+        return {"error": "%s: %s" % (type(exc).__name__, exc)}
 
 
 def sh(args, timeout=20):
@@ -82,7 +97,7 @@ def svc_restart(s):
     if st["running"] is None:
         raise Fail("%s: %s does not know %s." % (s["name"], s["manager"], s["unit"]))
     if st["disabled"]:
-        raise Fail("%s is disabled in %s; enable it deliberately first." % (s["name"], s["manager"]))
+        raise Refuse("%s is disabled in %s; enable it deliberately first." % (s["name"], s["manager"]))
     if s["manager"] == "launchd":
         cmd = ["launchctl", "kickstart", "-k", "gui/%d/%s" % (UID, s["unit"])]
     elif s["manager"] == "systemd":

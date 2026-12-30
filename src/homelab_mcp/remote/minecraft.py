@@ -177,7 +177,7 @@ def whitelist_list(_):
 def _name(a):
     name = (a.get("name") or "").strip()
     if not NAME.match(name):
-        raise Fail("Not a valid Minecraft username: %r" % name)
+        raise Refuse("Not a valid Minecraft username: %r" % name)
     return name
 
 
@@ -250,10 +250,10 @@ def restart(a):
         # and a server its manager doesn't know may be running some other way.
         n, names = (0 if svc_state(job())["running"] is False else None), []
         if n is None and not a.get("even_if_players_online"):
-            raise Fail("Can't tell whether anyone is online (%s: %s). Refusing to restart; pass "
+            raise Refuse("Can't tell whether anyone is online (%s: %s). Refusing to restart; pass "
                        "even_if_players_online to override." % (type(exc).__name__, exc))
     if n and not a.get("even_if_players_online"):
-        raise Fail("%d player(s) online (%s). Refusing to restart; pass even_if_players_online to override."
+        raise Refuse("%d player(s) online (%s). Refusing to restart; pass even_if_players_online to override."
                    % (n, ", ".join(filter(None, names)) or "names hidden"))
     if n != 0:
         try:
@@ -306,9 +306,4 @@ ACTIONS = {"status": status, "players": players, "whitelist_list": whitelist_lis
 
 
 def dispatch(req):
-    try:
-        return {"ok": ACTIONS[req["action"]](req.get("args") or {})}
-    except Fail as exc:
-        return {"error": str(exc)}
-    except Exception as exc:
-        return {"error": "%s: %s" % (type(exc).__name__, exc)}
+    return run_action(ACTIONS, req)
