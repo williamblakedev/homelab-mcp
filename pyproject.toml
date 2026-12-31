@@ -1,12 +1,23 @@
 [project]
 name = "williamblakedev-homelab-mcp"
-version = "0.2.0"
+version = "0.2.1"
 description = "Safety-first MCP servers that let an AI assistant look after a home server, without giving it a shell"
 readme = "README.md"
 license = "MIT"
 authors = [{ name = "William Blake" }]
 keywords = ["mcp", "homelab", "self-hosted", "systemd", "docker", "launchd", "ai-agents"]
 requires-python = ">=3.12"
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: System Administrators",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: System :: Monitoring",
+    "Topic :: System :: Systems Administration",
+]
 dependencies = [
     "mcp>=2,<3",
 ]

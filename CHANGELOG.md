@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- Added what the MCP registry needs to list the server, and PyPI classifiers. The tools are unchanged.
+
 ## 0.2.0 (2026-12-30)
 
 ### Security
