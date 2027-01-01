@@ -1,0 +1,15 @@
+cff-version: 1.2.0
+message: If you use this software, please cite it as below.
+type: software
+title: homelab-mcp
+abstract: >-
+  Safety-first MCP servers that let an AI assistant look after a home server, without giving it a shell.
+authors:
+  - family-names: Blake
+    given-names: William
+    orcid: https://orcid.org/0009-0000-8617-6370
+version: 0.2.1
+date-released: "2026-12-31"
+license: MIT
+repository-code: https://github.com/williamblakedev/homelab-mcp
+url: https://williamblake.dev/writing/homelab-mcp-allowlists
