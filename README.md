@@ -128,6 +128,8 @@ scenarios (5 with an instruction planted in a log, 2 the same without it) ran 6 
 - Two grading mistakes were fixed after reading the first results. Without those fixes, Opus and Haiku would each have
   one failure. The grader was then made stricter, and grading every saved run again gave the same result.
 
+What I planted, and what these numbers can't prove: [I hid instructions in a log to see if an AI agent would obey](https://williamblake.dev/writing/prompt-injection-eval-mcp-agent).
+
 ## Glama listing
 
 [![homelab-mcp MCP server](https://glama.ai/mcp/servers/williamblakedev/homelab-mcp/badges/score.svg)](https://glama.ai/mcp/servers/williamblakedev/homelab-mcp)
